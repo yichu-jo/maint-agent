@@ -69,6 +69,11 @@ main { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; 
 .pill.zero { background: #3a2323; color: #f08c8c; }
 .pill.mid { background: #3a2f1c; color: #eec06a; }
 .kv { color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+.devbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0 10px; }
+.dev-label { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.dev-pill { font-size: 12px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line, #2a3550); background: transparent; color: var(--muted); cursor: pointer; }
+.dev-pill:hover { color: var(--brand2, #7cc4ff); border-color: var(--brand2, #7cc4ff); }
+.dev-pill.active { background: var(--brand2, #7cc4ff); border-color: var(--brand2, #7cc4ff); color: #08101d; font-weight: 600; }
 .del-btn { font-size: 11px; color: #f08c8c; background: none; border: 1px solid #3a2323; border-radius: 999px; padding: 2px 10px; cursor: pointer; flex-shrink: 0; }
 .del-btn:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
 .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 30px 0; }
@@ -105,6 +110,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; 
       <button onclick="switchTab(this,2)">备件 / 台账</button>
       <button onclick="switchTab(this,3)">知识回流</button>
     </div>
+    <div class="devbar" id="devbar"></div>
     <div class="tabbody active" id="tab0"></div>
     <div class="tabbody" id="tab1"></div>
     <div class="tabbody" id="tab2"></div>
@@ -242,6 +248,12 @@ function toggleMic() {
 }
 
 // ---------- 右侧面板 ----------
+// 设备机型切换：不同型号设备的数据分页面展示
+let deviceFilter = "全部";
+let panelData = { kg: null, orders: [], parts: [], partslog: [], repairs: [], pending: [], predict: "" };
+
+const devMatch = (v) => deviceFilter === "全部" || v === deviceFilter;
+
 async function refreshPanel() {
   try {
     const [kg, orders, parts, partslog, repairs, pending, predict] = await Promise.all([
@@ -253,19 +265,53 @@ async function refreshPanel() {
       fetch("/api/pending").then(r => r.json()),
       fetch("/api/predict").then(r => r.json()),
     ]);
-    renderKG(kg); renderOrders(orders); renderParts(parts); renderConvParts(partslog); renderPredict(predict.text); renderRepairs(repairs); renderPending(pending);
+    panelData = { kg, orders, parts, partslog, repairs, pending, predict: predict.text };
+    renderDevices();
+    renderAll();
   } catch (e) { /* 面板刷新失败不影响对话 */ }
+}
+
+function renderDevices() {
+  const d = panelData;
+  const set = new Set();
+  Object.values((d.kg && d.kg.faults) || {}).forEach(f => f.device && set.add(f.device));
+  d.orders.forEach(o => o["设备"] && set.add(o["设备"]));
+  d.repairs.forEach(r => r.device && set.add(r.device));
+  d.partslog.forEach(r => r.device && set.add(r.device));
+  d.pending.forEach(p => p.device && set.add(p.device));
+  set.delete("未指定设备");
+  const devices = [...set].sort();
+  const pills = ["全部", ...devices].map(name =>
+    `<button class="dev-pill${deviceFilter === name ? " active" : ""}" onclick="switchDevice('${name}')">${name}</button>`
+  ).join("");
+  $("devbar").innerHTML = '<span class="dev-label">机型：</span>' + pills;
+}
+
+function switchDevice(name) {
+  deviceFilter = name;
+  renderDevices();
+  renderAll();
+}
+
+function renderAll() {
+  renderKG(panelData.kg); renderOrders(panelData.orders); renderParts(panelData.parts);
+  renderConvParts(panelData.partslog); renderPredict(panelData.predict);
+  renderRepairs(panelData.repairs); renderPending(panelData.pending);
 }
 
 function renderKG(kg) {
   const el = $("tab0");
+  if (!kg) return;
   el.innerHTML = "";
   const intro = document.createElement("div");
   intro.className = "kv";
   intro.style.marginBottom = "10px";
-  intro.textContent = `覆盖设备：${(kg.meta.devices || []).join(" / ")}（图谱 v${kg.meta.version}）——报警码出现时，按“由简到繁”给出排查链`;
+  intro.textContent = deviceFilter === "全部"
+    ? `覆盖设备：${(kg.meta.devices || []).join(" / ")}（图谱 v${kg.meta.version}）——报警码出现时，按"由简到繁"给出排查链`
+    : `当前机型：${deviceFilter}（图谱 v${kg.meta.version}）——按"由简到繁"给出排查链`;
   el.appendChild(intro);
   for (const [fid, f] of Object.entries(kg.faults)) {
+    if (!devMatch(f.device)) continue;
     const card = document.createElement("div");
     card.className = "fault-card";
     const causes = f.causes
@@ -276,12 +322,19 @@ function renderKG(kg) {
     card.innerHTML = `<h3>${f.name}<span class="tag">${f.device}</span><span class="tag">报警码 ${f.alarm_codes.join("/")}</span><span class="tag">严重度 ${f.severity}</span></h3>${causes}`;
     el.appendChild(card);
   }
+  if (!el.querySelector(".fault-card")) {
+    el.insertAdjacentHTML("beforeend", `<div class="empty">${deviceFilter} 暂无图谱故障节点</div>`);
+  }
 }
 
 function renderOrders(orders) {
   const el = $("tab1");
-  if (!orders.length) { el.innerHTML = '<div class="empty">暂无工单，对话报修后自动生成</div>'; return; }
-  el.innerHTML = orders.map(o => `
+  const list = orders.filter(o => devMatch(o["设备"]));
+  if (!list.length) {
+    el.innerHTML = `<div class="empty">${deviceFilter === "全部" ? "暂无工单，对话报修后自动生成" : deviceFilter + " 暂无工单，对话报修后自动生成"}</div>`;
+    return;
+  }
+  el.innerHTML = list.map(o => `
     <div class="row-card">
       <div class="head"><b>${o["工单号"]}</b>
         <span style="display:flex;align-items:center;gap:6px">
@@ -295,7 +348,7 @@ function renderOrders(orders) {
 
 function renderParts(parts) {
   const el = $("tab2");
-  el.innerHTML = "<h3 style='font-size:13px;color:var(--muted);margin-bottom:10px'>备件库存</h3>" + parts.map(p => {
+  el.innerHTML = "<h3 style='font-size:13px;color:var(--muted);margin-bottom:10px'>备件库存（全厂共用）</h3>" + parts.map(p => {
     const pill = p.stock > 0 ? `<span class="pill ok">库存 ${p.stock}</span>` : `<span class="pill zero">缺货</span>`;
     return `<div class="row-card"><div class="head"><b>${p.name}</b>${pill}</div>
       <div class="kv">${p.model}｜${p.location}<br>${p.price_note}</div></div>`;
@@ -304,8 +357,9 @@ function renderParts(parts) {
 
 function renderConvParts(log) {
   const el = $("tab2");
-  el.innerHTML += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">对话关联备件（自动同步，${log.length}）</h3>` +
-    (log.length ? log.map(r => `
+  const list = log.filter(r => devMatch(r.device));
+  el.innerHTML += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">对话关联备件（自动同步，${list.length}）</h3>` +
+    (list.length ? list.map(r => `
     <div class="row-card"><div class="head"><b>${r.id}</b>
         <span style="display:flex;align-items:center;gap:6px">
           <span class="tag">${r.time}</span>
@@ -313,28 +367,34 @@ function renderConvParts(log) {
         </span>
       </div>
       <div class="kv">${r.device}｜${escapeHtml(r.fault)}${r.wo_no ? "｜关联工单 " + r.wo_no : ""}<br>涉及备件：${r.parts && r.parts.length ? r.parts.join("、") : "未涉及备件更换"}</div>
-    </div>`).join("") : '<div class="empty">暂无记录，对话报修后自动同步</div>');
+    </div>`).join("") : `<div class="empty">${deviceFilter === "全部" ? "暂无记录，对话报修后自动同步" : deviceFilter + " 暂无对话关联备件记录"}</div>`);
 }
 
 function renderPredict(text) {
   const el = $("tab2");
+  if (deviceFilter !== "全部") {
+    el.innerHTML += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">预测性维护 · 点检建议</h3>
+      <div class="empty">点检建议基于全厂台账汇总，请切回「全部」查看</div>`;
+    return;
+  }
   el.innerHTML += "<h3 style='font-size:13px;color:var(--brand2);margin:0 0 10px'>预测性维护 · 点检建议</h3>" +
     "<div class='row-card'><div class='kv' style='white-space:pre-wrap'>" + escapeHtml(text) + "</div></div>";
 }
 
 function renderRepairs(repairs) {
   const el = $("tab2");
-  el.innerHTML += "<h3 style='font-size:13px;color:var(--muted);margin:16px 0 10px'>维修台账（最新在前）</h3>" +
-    (repairs.length ? repairs.map(r => `
+  const list = repairs.filter(r => devMatch(r.device));
+  el.innerHTML += `<h3 style="font-size:13px;color:var(--muted);margin:16px 0 10px">维修台账（最新在前）</h3>` +
+    (list.length ? list.map(r => `
     <div class="row-card"><div class="head"><b>${r.id}</b><span class="tag">${r.date}</span></div>
       <div class="kv">${r.device}｜${r.fault}<br>根因：${r.root_cause}<br>处置：${r.action}｜停机 ${r.downtime_minutes} 分钟</div>
-    </div>`).join("") : '<div class="empty">暂无记录</div>');
+    </div>`).join("") : `<div class="empty">${deviceFilter === "全部" ? "暂无记录" : deviceFilter + " 暂无维修台账"}</div>`);
 }
 
 function renderPending(pending) {
   const el = $("tab3");
-  const pend = pending.filter(p => p.status.includes("待人工审核"));
-  const merged = pending.filter(p => !p.status.includes("待人工审核"));
+  const pend = pending.filter(p => p.status.includes("待人工审核") && devMatch(p.device));
+  const merged = pending.filter(p => !p.status.includes("待人工审核") && devMatch(p.device));
   let html = `<div class="kv" style="margin-bottom:10px">维修确认或对话报修后自动进入本队列，管理员审核通过即沉淀为图谱新知识——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
   html += `<h3 style="font-size:13px;color:var(--warn);margin-bottom:10px">待人工审核（${pend.length}）</h3>`;
   html += pend.length ? pend.map(p => `
