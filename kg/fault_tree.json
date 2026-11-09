@@ -1,0 +1,653 @@
+{
+  "meta": {
+    "devices": [
+      "VMC850",
+      "VMC650"
+    ],
+    "version": "1.6",
+    "note": "故障树数据基于公开报警手册与通用维修经验整理，配件型号为示例，以实物铭牌为准"
+  },
+  "faults": {
+    "F_SERVO_OVERLOAD": {
+      "name": "伺服电机过载",
+      "device": "VMC850",
+      "alarm_codes": [
+        "431",
+        "432",
+        "X03"
+      ],
+      "phenomenon": "开机报伺服过载报警，对应轴电机不转或转不动，可能伴异响",
+      "severity": "高",
+      "risk_note": "强行反复上电试机可能扩大硬件损坏，先断电排查",
+      "causes": [
+        "C_LOOSE_WIRING",
+        "C_CABLE_DAMAGE",
+        "C_PARAM_DRIFT",
+        "C_BEARING_SEIZED",
+        "C_MECH_COLLISION",
+        "C_DRIVER_FAIL",
+        "C_REFLOW_001",
+        "C_REFLOW_002",
+        "C_REFLOW_003"
+      ]
+    },
+    "F_LUB_PRESSURE": {
+      "name": "润滑系统压力异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "506",
+        "507"
+      ],
+      "phenomenon": "报润滑压力异常或润滑单元报警，导轨异响",
+      "severity": "中",
+      "risk_note": "长期缺润滑会磨损导轨丝杠，应尽快处理",
+      "causes": [
+        "C_LUB_EMPTY",
+        "C_LUB_PUMP",
+        "C_LUB_PIPE"
+      ]
+    },
+    "F_SPINDLE_OVERHEAT": {
+      "name": "主轴过热",
+      "device": "VMC850",
+      "alarm_codes": [
+        "751",
+        "752"
+      ],
+      "phenomenon": "主轴温度报警，外壳烫手，可能伴精度下降",
+      "severity": "中",
+      "risk_note": "过热持续运行会烧轴承，立即降速观察",
+      "causes": [
+        "C_COOLANT_FAIL",
+        "C_SPINDLE_BEARING"
+      ]
+    },
+    "F_SIZE_DRIFT": {
+      "name": "加工尺寸漂移",
+      "device": "VMC650",
+      "alarm_codes": [
+        "尺寸漂移",
+        "尺寸超差"
+      ],
+      "phenomenon": "加工尺寸逐渐漂移或超差，通常无报警提示",
+      "severity": "中",
+      "risk_note": "尺寸漂移期间产出的工件需全数复检，防止不良品流出",
+      "causes": [
+        "C_BACKLASH_PARAM",
+        "C_THERMAL_DRIFT",
+        "C_SCREW_PRELOAD"
+      ]
+    },
+    "F_TOOLCHANGE_FAIL": {
+      "name": "换刀失败 / 刀库卡刀",
+      "device": "VMC850",
+      "alarm_codes": [
+        "换刀失败",
+        "卡刀"
+      ],
+      "phenomenon": "换刀过程中断或超时，机械手停在半途，主轴无法启动",
+      "severity": "高",
+      "risk_note": "严禁手动强行拔刀或盘动刀臂，先确认气压与状态后再处理",
+      "causes": [
+        "C_AIR_LOW",
+        "C_TOOL_MAG_OFFSET",
+        "C_TOOL_ARM_FAULT"
+      ]
+    },
+    "F_AXIS_NOISE": {
+      "name": "进给轴异响 / 爬行",
+      "device": "VMC850",
+      "alarm_codes": [
+        "异响",
+        "爬行"
+      ],
+      "phenomenon": "轴移动时导轨侧异响或有停顿爬行感，通常无报警",
+      "severity": "低",
+      "risk_note": "异响伴随振动会加速导轨磨损并影响表面粗糙度，尽早处理",
+      "causes": [
+        "C_GUIDE_LUBE",
+        "C_COUPLING_LOOSE",
+        "C_SCREW_BEAR_WORN"
+      ]
+    },
+    "F_AIR_PRESSURE": {
+      "name": "气源压力异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "气压不足",
+        "气源报警"
+      ],
+      "phenomenon": "报气压不足或气源压力低报警，换刀与吹屑功能受影响",
+      "severity": "中",
+      "risk_note": "气压不足时禁止执行换刀动作，防止掉刀砸伤",
+      "causes": [
+        "C_AIR_FILTER",
+        "C_COMPRESSOR_SET",
+        "C_AIR_LEAK"
+      ]
+    },
+    "F_COOLANT_LOW": {
+      "name": "冷却液液位 / 供给异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "冷却液",
+        "液位"
+      ],
+      "phenomenon": "报冷却液液位低或喷淋压力不足，加工区温度升高",
+      "severity": "低",
+      "risk_note": "冷却失效会加速刀具磨损并影响尺寸稳定性",
+      "causes": [
+        "C_COOLANT_LEVEL",
+        "C_COOLANT_PIPE",
+        "C_COOLANT_PUMP"
+      ]
+    },
+    "F_TURRET_INDEX": {
+      "name": "刀架转位不到位",
+      "device": "VMC650",
+      "alarm_codes": [
+        "刀架",
+        "转位"
+      ],
+      "phenomenon": "电动刀架转位后不到位或不锁紧，程序提示刀号错误",
+      "severity": "中",
+      "risk_note": "刀架未锁紧禁止启动主轴，防止刀具飞出",
+      "causes": [
+        "C_TURRET_SIGNAL",
+        "C_TURRET_MOTOR",
+        "C_TURRET_MECH"
+      ]
+    },
+    "F_CHUCK_CLAMP": {
+      "name": "卡盘夹紧异常",
+      "device": "VMC650",
+      "alarm_codes": [
+        "卡盘",
+        "夹紧"
+      ],
+      "phenomenon": "液压卡盘夹紧压力不足或夹紧信号异常，程序拒绝启动",
+      "severity": "高",
+      "risk_note": "夹紧不足时旋转工件可能飞出伤人，必须先停机排查液压系统",
+      "causes": [
+        "C_HYDRAULIC_OIL",
+        "C_SOLENOID_STUCK",
+        "C_CHUCK_SPRING"
+      ]
+    }
+  },
+  "causes": {
+    "C_LOOSE_WIRING": {
+      "name": "线路松动 / 接线端子氧化",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电并验电后，检查伺服电机动力线接线端子是否松动",
+        "观察端子是否氧化发黑，必要时打磨氧化层并重新紧固",
+        "重新上电，观察报警是否消除"
+      ],
+      "parts": []
+    },
+    "C_CABLE_DAMAGE": {
+      "name": "编码器 / 动力线缆破损",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电后沿电缆桥架目视检查伺服线缆全程，重点看拖链弯折处有无破皮、压伤",
+        "用手轻晃接头，感受是否有松动感，观察插头针脚有无歪斜烧蚀",
+        "外观正常时可用万用表测量线缆通断，确认内部是否断芯"
+      ],
+      "parts": [
+        "P_SERVO_CABLE"
+      ]
+    },
+    "C_PARAM_DRIFT": {
+      "name": "伺服驱动器参数漂移",
+      "prob": 0.25,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "对照随机参数表，检查伺服增益、电子齿轮比等关键参数是否被改动",
+        "修改参数前先备份当前参数",
+        "恢复标准参数后重新配置，试运行观察"
+      ],
+      "risk_note": "参数修改需专人操作，设置不当可能引起飞车",
+      "parts": []
+    },
+    "C_BEARING_SEIZED": {
+      "name": "电机轴承卡死 / 机械负载卡住",
+      "prob": 0.2,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "断电手动盘车，检查丝杠、导轨是否卡滞",
+        "检查润滑状态是否正常",
+        "脱开电机与丝杠联轴器，区分故障在电机侧还是机械侧"
+      ],
+      "parts": [
+        "P_SERVO_BEARING"
+      ]
+    },
+    "C_MECH_COLLISION": {
+      "name": "装夹碰撞 / 工件负载异常",
+      "prob": 0.08,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "询问操作工报警前是否发生过撞刀、工件未夹紧飞出等异常",
+        "断电手动盘工作台，检查丝杠导轨有无撞伤变形、切屑是否挤入",
+        "确认工艺装夹方式是否超出该轴额定负载"
+      ],
+      "parts": []
+    },
+    "C_DRIVER_FAIL": {
+      "name": "伺服驱动器硬件损坏",
+      "prob": 0.15,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "确认外围线路与负载正常后，用替换法测试驱动器",
+        "观察驱动器面板指示灯或数码管故障码并记录"
+      ],
+      "risk_note": "驱动器内部有大电容，带电拆解有触电风险，建议联系厂家工程师",
+      "parts": [
+        "P_SERVO_DRIVER"
+      ]
+    },
+    "C_LUB_EMPTY": {
+      "name": "润滑油不足 / 油品耗尽",
+      "prob": 0.55,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "观察润滑油箱液位，低于下限即补加指定型号导轨油",
+        "补油后手动执行润滑动作，观察压力回升"
+      ],
+      "parts": [
+        "P_LUB_OIL"
+      ]
+    },
+    "C_LUB_PUMP": {
+      "name": "润滑泵故障",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "手动启动润滑泵，听电机是否运转",
+        "泵运转但无压力输出时，检查泵体磨损与单向阀"
+      ],
+      "parts": [
+        "P_LUB_PUMP"
+      ]
+    },
+    "C_LUB_PIPE": {
+      "name": "油路堵塞 / 管路泄漏",
+      "prob": 0.15,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "沿油路检查各接头是否渗漏",
+        "拆检分配器与计量件是否堵塞，必要时清洗更换"
+      ],
+      "parts": []
+    },
+    "C_COOLANT_FAIL": {
+      "name": "主轴冷却不足",
+      "prob": 0.6,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查主轴冷却箱液位与水泵运行状态",
+        "清理冷却水箱滤网与换热器"
+      ],
+      "parts": []
+    },
+    "C_SPINDLE_BEARING": {
+      "name": "主轴轴承磨损",
+      "prob": 0.4,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "空运转各档转速，听轴承有无异响并用测振仪辅助判断",
+        "检查拉刀力与径向跳动是否超标"
+      ],
+      "risk_note": "主轴拆装需专用工装与恒温环境，建议返厂或联系厂家",
+      "parts": []
+    },
+    "C_BACKLASH_PARAM": {
+      "name": "反向间隙 / 螺距补偿参数异常",
+      "prob": 0.35,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "用百分表打表实测各轴反向间隙，与参数表设定值对比",
+        "间隙超标时重新测量并更新反向间隙与螺距补偿参数",
+        "修改参数前先备份当前参数，改后试切件复测"
+      ],
+      "parts": []
+    },
+    "C_THERMAL_DRIFT": {
+      "name": "热变形漂移",
+      "prob": 0.25,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "对比冷机与连续运行 2 小时后的首件尺寸，确认是否随温度漂移",
+        "检查切削液浓度与冷却系统是否正常，车间温差是否过大",
+        "按保养规范执行预热空运转后再首件检验"
+      ],
+      "parts": []
+    },
+    "C_SCREW_PRELOAD": {
+      "name": "丝杠预紧力异常 / 丝杠磨损",
+      "prob": 0.4,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查丝杠导轨润滑状态是否正常",
+        "打表测量定位重复性，多次往返观察读数离散度",
+        "确认预紧力异常后重新调整丝杠预紧并做螺距补偿"
+      ],
+      "parts": [
+        "P_SCREW_BEARING"
+      ]
+    },
+    "C_AIR_LOW": {
+      "name": "气源压力不足",
+      "prob": 0.5,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "查看机床气源压力表，确认是否低于换刀最低工作压力（一般 0.6 MPa）",
+        "检查气源三联件压力设定与滤芯状态，必要时排水清理"
+      ],
+      "parts": [
+        "P_AIR_FILTER"
+      ]
+    },
+    "C_TOOL_MAG_OFFSET": {
+      "name": "刀库刀号 / 原点计数错位",
+      "prob": 0.28,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "手动方式下逐刀验证刀号与实际刀具是否一致",
+        "不一致时按说明书执行刀库原点回归与刀号重新设定",
+        "修改刀库参数前先备份，改后空运行换刀验证"
+      ],
+      "risk_note": "刀库参数修改需专人操作，设定错误可能撞刀",
+      "parts": []
+    },
+    "C_TOOL_ARM_FAULT": {
+      "name": "刀臂电机 / 凸轮箱故障",
+      "prob": 0.22,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "确认气压正常后手动执行单步换刀，听刀臂运转有无异响卡顿",
+        "检查刀臂电机与凸轮箱油位、联轴器状态"
+      ],
+      "risk_note": "凸轮箱拆装需专用工装，建议联系厂家工程师",
+      "parts": []
+    },
+    "C_GUIDE_LUBE": {
+      "name": "导轨润滑不良",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查导轨表面油膜与润滑油箱液位",
+        "手动执行润滑动作，确认各润滑点出油正常",
+        "按保养规范补加指定型号导轨油"
+      ],
+      "parts": [
+        "P_LUB_OIL"
+      ]
+    },
+    "C_COUPLING_LOOSE": {
+      "name": "电机联轴器松动",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "断电后检查电机与丝杠联轴器紧固螺钉有无松动",
+        "打表检查联轴器同轴度，超标时重新对中紧固"
+      ],
+      "parts": []
+    },
+    "C_SCREW_BEAR_WORN": {
+      "name": "丝杠支撑轴承磨损",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "打表测量丝杠轴向窜动与径向跳动，判断轴承状态",
+        "确认磨损后更换同型号支撑轴承并重新预紧"
+      ],
+      "parts": [
+        "P_SCREW_BEARING"
+      ]
+    },
+    "C_AIR_FILTER": {
+      "name": "气源三联件滤芯堵塞",
+      "prob": 0.5,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "观察三联件压力表进出口压差，检查滤芯是否发黑堵塞",
+        "排放三联件积水，更换或清洗滤芯后观察压力回升"
+      ],
+      "parts": [
+        "P_AIR_FILTER"
+      ]
+    },
+    "C_COMPRESSOR_SET": {
+      "name": "空压机压力设定偏低 / 供气不足",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "查看空压机储气罐压力与启停设定值",
+        "多台设备同时用气时错峰用气或调高空压机设定"
+      ],
+      "parts": []
+    },
+    "C_AIR_LEAK": {
+      "name": "气路管接头泄漏",
+      "prob": 0.2,
+      "cost": "中",
+      "risk": "低",
+      "check_steps": [
+        "停机保压，沿气路听漏气声并涂肥皂水查漏点",
+        "更换老化气管与密封圈，重新保压验证"
+      ],
+      "parts": []
+    },
+    "C_COOLANT_LEVEL": {
+      "name": "冷却液液位过低 / 浓度不当",
+      "prob": 0.5,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "观察冷却水箱液位，低于下限即补加按比例稀释的切削液",
+        "用浓度计检测切削液浓度，按保养规范调整"
+      ],
+      "parts": []
+    },
+    "C_COOLANT_PIPE": {
+      "name": "冷却管路渗漏 / 喷嘴堵塞",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "低",
+      "check_steps": [
+        "沿管路检查各接头是否渗漏，紧固或更换密封件",
+        "疏通或更换堵塞的喷嘴，恢复喷淋压力"
+      ],
+      "parts": []
+    },
+    "C_COOLANT_PUMP": {
+      "name": "冷却泵故障",
+      "prob": 0.2,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "手动启动冷却泵，听电机是否运转、出口有无压力",
+        "叶轮被切屑缠绕卡滞时清理，电机不转时检查泵体与电路"
+      ],
+      "parts": [
+        "P_COOLANT_PUMP"
+      ]
+    },
+    "C_TURRET_SIGNAL": {
+      "name": "刀架发信盘信号异常",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "手动换刀观察刀架转位，检查发信盘霍尔元件与感应间隙",
+        "用万用表测量信号线通断，松动的重新调整并紧固"
+      ],
+      "parts": []
+    },
+    "C_TURRET_MOTOR": {
+      "name": "刀架电机 / 离合器故障",
+      "prob": 0.35,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "点动刀架电机，听运转声音并测量电机三相电阻",
+        "检查离合器齿盘磨损与弹簧状态，异常时更换"
+      ],
+      "parts": []
+    },
+    "C_TURRET_MECH": {
+      "name": "刀架内部机械卡滞 / 端齿销断裂",
+      "prob": 0.25,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "确认电气与信号正常后，拆检刀架端齿盘与定位销",
+        "发现销断裂或齿盘磨损时更换组件并重新装配调整"
+      ],
+      "risk_note": "刀架内部结构精密，拆装不当会失去定位精度，建议联系厂家",
+      "parts": []
+    },
+    "C_HYDRAULIC_OIL": {
+      "name": "液压站油位低 / 压力设定不当",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "查看液压站油位计与系统压力表，对照标牌设定值",
+        "油位低时补加指定型号液压油，压力偏低时按规范调高溢流阀"
+      ],
+      "parts": [
+        "P_HYDRAULIC_OIL"
+      ]
+    },
+    "C_SOLENOID_STUCK": {
+      "name": "夹紧电磁阀卡滞",
+      "prob": 0.33,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "手动通电测试夹紧/松开电磁阀动作，听阀芯吸合声音",
+        "阀芯卡滞时拆检清洗，线圈烧毁时更换同型号电磁阀"
+      ],
+      "parts": []
+    },
+    "C_CHUCK_SPRING": {
+      "name": "卡盘碟簧 / 楔槽机构磨损",
+      "prob": 0.22,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "液压压力正常仍夹紧力不足时，检测卡盘夹紧力实测值",
+        "确认碟簧疲劳或楔槽磨损后更换卡盘内部组件"
+      ],
+      "risk_note": "卡盘拆装涉及安全部件，建议返厂或由厂家工程师处理",
+      "parts": []
+    },
+    "C_REFLOW_001": {
+      "name": "润滑泵接线松动，导致泵不工作、压力建立不起来",
+      "prob": 0.1,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查并重新紧固润滑泵接线端子，上电试机，压力恢复正常，报警消除"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-20261108-005），经人工审核并入"
+    },
+    "C_REFLOW_002": {
+      "name": "X 轴伺服动力线接线端子松动",
+      "prob": 0.1,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "断电验电后检查电柜侧 X 轴伺服动力线端子，发现松动，重新紧固后上电试机，报警消除"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-20261108-004），经人工审核并入"
+    },
+    "C_REFLOW_003": {
+      "name": "X 轴伺服动力线电柜侧接线端子松动并氧化，接触不良导致伺服过载报警",
+      "prob": 0.1,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "断电验电后检查 X 轴伺服动力线端子，打磨氧化层并重新紧固，上电后报警消除"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-20261104-003），经人工审核并入"
+    }
+  },
+  "parts": {
+    "P_SERVO_DRIVER": {
+      "name": "伺服驱动器",
+      "model": "示例：SV660P-4T-0.7kW",
+      "note": "以设备铭牌与厂家选型为准"
+    },
+    "P_SERVO_BEARING": {
+      "name": "伺服电机轴承",
+      "model": "示例：6204-2RS",
+      "note": "以电机型号查厂家轴承手册为准"
+    },
+    "P_LUB_OIL": {
+      "name": "导轨润滑油",
+      "model": "示例：ISO VG68",
+      "note": "以保养手册指定油品为准"
+    },
+    "P_LUB_PUMP": {
+      "name": "润滑泵单元",
+      "model": "示例：电动稀油润滑泵 2L",
+      "note": "以润滑单元铭牌为准"
+    },
+    "P_SERVO_CABLE": {
+      "name": "伺服编码器线缆",
+      "model": "示例：6m 带拖链屏蔽电缆组件",
+      "note": "以电机编码器接口与原厂线缆长度为准"
+    },
+    "P_SCREW_BEARING": {
+      "name": "丝杠支撑轴承",
+      "model": "示例：7014C 角接触球轴承",
+      "note": "以丝杠型号查厂家轴承手册为准"
+    },
+    "P_AIR_FILTER": {
+      "name": "气源三联件滤芯",
+      "model": "示例：AC 系列滤芯 5μm",
+      "note": "以三联件型号查气动厂家手册为准"
+    },
+    "P_COOLANT_PUMP": {
+      "name": "冷却泵",
+      "model": "示例：单相离心泵 AB-50",
+      "note": "以水箱铭牌与流量参数为准"
+    },
+    "P_HYDRAULIC_OIL": {
+      "name": "抗磨液压油",
+      "model": "示例：L-HM 46",
+      "note": "以液压站标牌指定油品为准"
+    }
+  }
+}
