@@ -1,0 +1,76 @@
+{
+  "generated_at": "2026-11-06 23:21",
+  "corpus": {
+    "files": {
+      "manual_alarm_codes.txt": {
+        "chars": 2005,
+        "lines": 68
+      },
+      "repair_history.txt": {
+        "chars": 3074,
+        "lines": 127
+      },
+      "vmc850_maintenance.txt": {
+        "chars": 345,
+        "lines": 19
+      }
+    },
+    "repair_records": 18,
+    "total_chars": 5424
+  },
+  "manual_baseline": {
+    "steps": [
+      {
+        "动作": "在报警手册中定位 431/X03 条目",
+        "需读": "通读手册全文 2005 字"
+      },
+      {
+        "动作": "发现手册只给方向，无本厂诱因链与备件对应",
+        "需读": "转下一份文档"
+      },
+      {
+        "动作": "在保养规范中找相关点检项",
+        "需读": "通读保养规范 345 字"
+      },
+      {
+        "动作": "在维修台账中逐条找同类案例（共 18 条）",
+        "需读": "通读台账 3074 字"
+      }
+    ],
+    "lookup_actions": 4,
+    "docs_touched": 3,
+    "read_chars": 5424,
+    "est_minutes": 19.1,
+    "est_note": "人工耗时为估算：阅读量/300字每分钟 + 每份文档约20秒定位",
+    "输出": "无结构化排查链、无备件库存信息、无工单/台账沉淀"
+  },
+  "agent_measured": {
+    "rounds": [
+      {
+        "label": "报修",
+        "seconds": 4.6,
+        "tool_calls": 3,
+        "trace": [
+          "match_fault({'text': 'VMC850 开机报伺服过载 X03 主轴转不动'})",
+          "search_docs({'query': 'VMC850 伺服过载 X03 主轴转不动'})",
+          "get_causes({'fault_id': 'F_SERVO_OVERLOAD'})"
+        ],
+        "reply_chars": 401,
+        "reply_head": "这台是 VMC850，X03 对应的是**伺服过载**（和 431/432 是同一类报警）。手册和历史记录都显示，这类报警最常见的原因是接线松动或线缆磨破，其次是参数被改动、机械卡滞，驱动器本身坏的概率最低。\n\n⚠️ 先说一句安全提醒：**"
+      },
+      {
+        "label": "反馈修复",
+        "seconds": 3.7,
+        "tool_calls": 1,
+        "trace": [
+          "log_repair({'device': 'VMC850', 'fault_desc': '开机报伺服过载报警 X03，X 轴转不动', 'root_cause': 'X 轴伺服动力线电柜侧接线端子松动并氧化，接触不良导致伺服过载报警', 'action_taken': '断电验电后检查 X 轴伺服动力线接线端子，打磨端子氧化层并重新紧固，上电试机报警消除', 'downtime_minutes': 50})"
+        ],
+        "reply_chars": 245,
+        "reply_head": "已记好，记录号 R-20261106-004，停机 50 分钟。这个案例也放进知识图谱待审核队列了，管理员确认后以后遇到同类问题能直接调出来。\n\n顺便提醒两句：\n- 这是 VMC850 的老毛病了，厂里之前也出过端子松动氧化的情况。建议下次"
+      }
+    ],
+    "kg_causes": 6,
+    "kg_check_steps": 17
+  },
+  "note": "人工耗时为阅读速度折算估算（方法已标注）；Agent 耗时为真实 API 计时。其余数字均为可复现统计。"
+}
