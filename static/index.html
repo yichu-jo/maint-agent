@@ -69,6 +69,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; 
 .pill.zero { background: #3a2323; color: #f08c8c; }
 .pill.mid { background: #3a2f1c; color: #eec06a; }
 .kv { color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+.del-btn { font-size: 11px; color: #f08c8c; background: none; border: 1px solid #3a2323; border-radius: 999px; padding: 2px 10px; cursor: pointer; flex-shrink: 0; }
+.del-btn:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
 .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 30px 0; }
 </style>
 </head>
@@ -184,7 +186,14 @@ async function send() {
     const data = await resp.json();
     $("typing").style.display = "none";
     if (data.error) { addMsg("bot", "⚠ " + data.error); }
-    else { addMsg("bot", data.reply); addTrace(data.trace); refreshPanel(); }
+    else {
+      addMsg("bot", data.reply); addTrace(data.trace);
+      if (data.sync && data.sync.wo_no) {
+        const s = data.sync;
+        addTrace(["📥 已同步 · 工单 " + s.wo_no + (s.kg_id ? " · 知识回流 " + s.kg_id : "") + (s.parts && s.parts.length ? " · 备件 " + s.parts.join("/") : "")]);
+      }
+      refreshPanel();
+    }
   } catch (e) {
     $("typing").style.display = "none";
     addMsg("bot", "⚠ 网络异常：" + e.message);
@@ -235,15 +244,16 @@ function toggleMic() {
 // ---------- 右侧面板 ----------
 async function refreshPanel() {
   try {
-    const [kg, orders, parts, repairs, pending, predict] = await Promise.all([
+    const [kg, orders, parts, partslog, repairs, pending, predict] = await Promise.all([
       fetch("/api/kg").then(r => r.json()),
       fetch("/api/workorders").then(r => r.json()),
       fetch("/api/parts").then(r => r.json()),
+      fetch("/api/partslog").then(r => r.json()),
       fetch("/api/repairs").then(r => r.json()),
       fetch("/api/pending").then(r => r.json()),
       fetch("/api/predict").then(r => r.json()),
     ]);
-    renderKG(kg); renderOrders(orders); renderParts(parts); renderPredict(predict.text); renderRepairs(repairs); renderPending(pending);
+    renderKG(kg); renderOrders(orders); renderParts(parts); renderConvParts(partslog); renderPredict(predict.text); renderRepairs(repairs); renderPending(pending);
   } catch (e) { /* 面板刷新失败不影响对话 */ }
 }
 
@@ -270,11 +280,16 @@ function renderKG(kg) {
 
 function renderOrders(orders) {
   const el = $("tab1");
-  if (!orders.length) { el.innerHTML = '<div class="empty">暂无工单，报修确认后会自动生成</div>'; return; }
+  if (!orders.length) { el.innerHTML = '<div class="empty">暂无工单，对话报修后自动生成</div>'; return; }
   el.innerHTML = orders.map(o => `
     <div class="row-card">
-      <div class="head"><b>${o["工单号"]}</b><span class="pill mid">${o["优先级"]}优先 · ${o["状态"]}</span></div>
-      <div class="kv">设备：${o["设备"]}｜创建：${o["创建时间"]}<br>故障：${o["故障描述"]}<br>初判：${o["初步判断原因"]}</div>
+      <div class="head"><b>${o["工单号"]}</b>
+        <span style="display:flex;align-items:center;gap:6px">
+          <span class="pill mid">${o["优先级"]}优先 · ${o["状态"]}</span>
+          <button class="del-btn" onclick="delWorkorder('${o["工单号"]}')">删除</button>
+        </span>
+      </div>
+      <div class="kv">设备：${o["设备"]}｜创建：${o["创建时间"]}${o["来源"] ? "｜" + o["来源"] : ""}<br>故障：${o["故障描述"]}<br>初判：${o["初步判断原因"]}${o["所需备件"] && o["所需备件"].length ? "<br>所需备件：" + o["所需备件"].join("、") : ""}</div>
     </div>`).join("");
 }
 
@@ -285,6 +300,20 @@ function renderParts(parts) {
     return `<div class="row-card"><div class="head"><b>${p.name}</b>${pill}</div>
       <div class="kv">${p.model}｜${p.location}<br>${p.price_note}</div></div>`;
   }).join("");
+}
+
+function renderConvParts(log) {
+  const el = $("tab2");
+  el.innerHTML += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">对话关联备件（自动同步，${log.length}）</h3>` +
+    (log.length ? log.map(r => `
+    <div class="row-card"><div class="head"><b>${r.id}</b>
+        <span style="display:flex;align-items:center;gap:6px">
+          <span class="tag">${r.time}</span>
+          <button class="del-btn" onclick="delPartsLog('${r.id}')">删除</button>
+        </span>
+      </div>
+      <div class="kv">${r.device}｜${escapeHtml(r.fault)}${r.wo_no ? "｜关联工单 " + r.wo_no : ""}<br>涉及备件：${r.parts && r.parts.length ? r.parts.join("、") : "未涉及备件更换"}</div>
+    </div>`).join("") : '<div class="empty">暂无记录，对话报修后自动同步</div>');
 }
 
 function renderPredict(text) {
@@ -306,17 +335,27 @@ function renderPending(pending) {
   const el = $("tab3");
   const pend = pending.filter(p => p.status.includes("待人工审核"));
   const merged = pending.filter(p => !p.status.includes("待人工审核"));
-  let html = `<div class="kv" style="margin-bottom:10px">每次维修确认后自动进入本队列，管理员审核通过即沉淀为图谱新知识——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
+  let html = `<div class="kv" style="margin-bottom:10px">维修确认或对话报修后自动进入本队列，管理员审核通过即沉淀为图谱新知识——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
   html += `<h3 style="font-size:13px;color:var(--warn);margin-bottom:10px">待人工审核（${pend.length}）</h3>`;
   html += pend.length ? pend.map(p => `
-    <div class="row-card"><div class="head"><b>${p.record_id}</b><span class="pill mid">${p.status}</span></div>
-      <div class="kv">${p.device}｜${p.fault}<br>根因：${p.root_cause}<br>处置：${p.action}</div>
+    <div class="row-card"><div class="head"><b>${p.record_id}</b>
+        <span style="display:flex;align-items:center;gap:6px">
+          <span class="pill mid">${p.status}</span>
+          <button class="del-btn" onclick="delPending('${p.record_id}')">删除</button>
+        </span>
+      </div>
+      <div class="kv">${p.device}｜${escapeHtml(p.fault)}${p.source ? "｜" + p.source : ""}<br>根因：${escapeHtml(p.root_cause)}<br>处置：${escapeHtml(p.action)}</div>
       <div style="margin-top:8px"><button class="approve-btn" onclick="approveCase('${p.record_id}')">✓ 审核通过，并入故障树图谱</button></div></div>`).join("")
-    : '<div class="empty">队列为空，维修确认后自动进入</div>';
+    : '<div class="empty">队列为空，维修确认或对话报修后自动进入</div>';
   html += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">已并入图谱 / 已驳回（${merged.length}）</h3>`;
   html += merged.length ? merged.map(p => `
-    <div class="row-card"><div class="head"><b>${p.record_id}</b><span class="pill ok">${p.status.includes("驳回") ? "已驳回" : "已并入图谱"}</span></div>
-      <div class="kv">${p.device}｜${p.fault}<br>根因：${p.root_cause}</div></div>`).join("")
+    <div class="row-card"><div class="head"><b>${p.record_id}</b>
+        <span style="display:flex;align-items:center;gap:6px">
+          <span class="pill ok">${p.status.includes("驳回") ? "已驳回" : "已并入图谱"}</span>
+          <button class="del-btn" onclick="delPending('${p.record_id}')">删除</button>
+        </span>
+      </div>
+      <div class="kv">${p.device}｜${escapeHtml(p.fault)}<br>根因：${escapeHtml(p.root_cause)}</div></div>`).join("")
     : '<div class="empty">暂无已归档案例</div>';
   el.innerHTML = html;
 }
@@ -331,6 +370,36 @@ function approveCase(rid) {
     alert(d.message || d.error || "操作完成");
     refreshPanel();
   }).catch(() => alert("请求失败，请检查服务"));
+}
+
+function delWorkorder(woNo) {
+  if (!confirm(`确认删除工单 ${woNo}？删除后不可恢复。`)) return;
+  fetch("/api/workorders/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wo_no: woNo }),
+  }).then(r => r.json()).then(d => { refreshPanel(); })
+    .catch(() => alert("请求失败，请检查服务"));
+}
+
+function delPartsLog(id) {
+  if (!confirm(`确认删除备件关联记录 ${id}？`)) return;
+  fetch("/api/partslog/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  }).then(r => r.json()).then(d => { refreshPanel(); })
+    .catch(() => alert("请求失败，请检查服务"));
+}
+
+function delPending(rid) {
+  if (!confirm(`确认从知识回流队列删除案例 ${rid}？删除后不会并入图谱。`)) return;
+  fetch("/api/pending/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ record_id: rid }),
+  }).then(r => r.json()).then(d => { refreshPanel(); })
+    .catch(() => alert("请求失败，请检查服务"));
 }
 
 refreshPanel();
