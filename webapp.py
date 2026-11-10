@@ -66,6 +66,24 @@ def index():
     return send_from_directory("static", "index.html")
 
 
+@app.get("/dashboard")
+def page_dashboard():
+    """数据仪表盘独立页面。"""
+    return send_from_directory("static", "dashboard.html")
+
+
+@app.get("/maint")
+def page_maint():
+    """预防性保养 & 点检独立页面。"""
+    return send_from_directory("static", "maint.html")
+
+
+@app.get("/kgadmin")
+def page_kgadmin():
+    """知识图谱后台管理独立页面。"""
+    return send_from_directory("static", "kgadmin.html")
+
+
 # ---------- 对话 ----------
 
 def _extract_device(text: str) -> str:

@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maint-Agent · 知识图谱管理</title>
+<style>
+:root {
+  --bg: #0f1419; --panel: #1a2129; --panel2: #212b36; --border: #2e3a47;
+  --text: #e6edf3; --muted: #8b98a5; --brand: #2ea86c; --brand2: #35c07e;
+  --warn: #e5a53c; --danger: #e05d5d;
+  font-size: 14px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: "Microsoft YaHei", system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+header .logo { width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(135deg, var(--brand), #1d7a4e); display: flex; align-items: center; justify-content: center; font-weight: bold; }
+header h1 { font-size: 16px; font-weight: 600; }
+header .sub { color: var(--muted); font-size: 12px; }
+header .status { margin-left: auto; font-size: 12px; color: var(--brand2); display: flex; align-items: center; gap: 6px; }
+header .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--brand2); }
+header .reset-btn { margin-left: 14px; font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+header .reset-btn:hover { color: var(--brand2); border-color: var(--brand); }
+main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
+/* 左侧对话区 */
+.chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
+.messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.msg { max-width: 82%; padding: 12px 14px; border-radius: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.msg.user { align-self: flex-end; background: #24406b; border-bottom-right-radius: 4px; }
+.msg.bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.msg.bot b { color: var(--brand2); }
+.trace { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.trace span { font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; }
+.msg.bot .bot-row { display: flex; align-items: flex-start; gap: 8px; }
+.msg.bot .bot-body { flex: 1; min-width: 0; }
+.tts-btn { flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--muted); cursor: pointer; font-size: 14px; }
+.tts-btn:hover { color: var(--brand2); border-color: var(--brand); }
+.approve-btn { font-size: 12px; color: #fff; background: var(--brand2); border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+.approve-btn:hover { opacity: 0.9; }
+.typing { color: var(--muted); font-size: 12px; padding: 4px 14px; display: none; }
+.suggestions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 10px; }
+.suggestions button { font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+.suggestions button:hover { color: var(--brand2); border-color: var(--brand); }
+.inputbar { display: flex; gap: 10px; padding: 14px 20px 18px; }
+.inputbar textarea { flex: 1; resize: none; height: 52px; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 14px; font-family: inherit; outline: none; }
+.inputbar textarea:focus { border-color: var(--brand); }
+.inputbar button { width: 96px; background: var(--brand); color: #fff; border: none; border-radius: 10px; font-size: 15px; cursor: pointer; }
+.inputbar button:disabled { opacity: 0.5; cursor: default; }
+.inputbar .mic { width: 52px; font-size: 20px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
+.inputbar .mic.listening { color: #fff; background: var(--danger); border-color: var(--danger); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.75; } }
+/* 右侧数据面板 */
+.panel { display: flex; flex-direction: column; min-height: 0; }
+.tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel); }
+.tabs button { flex: 1; padding: 12px 0; background: none; border: none; color: var(--muted); font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; }
+.tabs button.active { color: var(--brand2); border-bottom-color: var(--brand2); }
+.tabbody { flex: 1; overflow-y: auto; padding: 16px; display: none; }
+.tabbody.active { display: block; }
+.fault-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.fault-card h3 { font-size: 14px; color: var(--brand2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tag { font-size: 11px; background: var(--panel2); color: var(--muted); border-radius: 999px; padding: 1px 8px; }
+.cause { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 4px 0 0 14px; }
+.cause .num { width: 18px; height: 18px; border-radius: 50%; background: var(--panel2); color: var(--text); font-size: 11px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.row-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; font-size: 13px; }
+.row-card .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px; }
+.row-card .head b { font-size: 13.5px; }
+.pill { font-size: 11px; border-radius: 999px; padding: 2px 9px; }
+.pill.ok { background: #123527; color: #4cd695; }
+.pill.zero { background: #3a2323; color: #f08c8c; }
+.pill.mid { background: #3a2f1c; color: #eec06a; }
+.kv { color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+.devbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0 10px; }
+.dev-label { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.dev-pill { font-size: 12px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line, #2a3550); background: transparent; color: var(--muted); cursor: pointer; }
+.dev-pill:hover { color: var(--brand2, #7cc4ff); border-color: var(--brand2, #7cc4ff); }
+.dev-pill.active { background: var(--brand2, #7cc4ff); border-color: var(--brand2, #7cc4ff); color: #08101d; font-weight: 600; }
+.del-btn { font-size: 11px; color: #f08c8c; background: none; border: 1px solid #3a2323; border-radius: 999px; padding: 2px 10px; cursor: pointer; flex-shrink: 0; }
+.del-btn:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
+.empty { color: var(--muted); font-size: 13px; text-align: center; padding: 30px 0; }
+/* ---------- 顶部菜单 & 多页视图 ---------- */
+.topnav { display: flex; gap: 4px; margin-left: 20px; }
+.topnav a { text-decoration: none; }
+.topnav button, .topnav a { padding: 7px 16px; background: none; border: none; color: var(--muted); font-size: 13.5px; cursor: pointer; border-radius: 8px; font-family: inherit; }
+.topnav button:hover, .topnav a:hover { color: var(--text); background: var(--panel2); }
+.topnav button.active, .topnav a.active { color: var(--brand2); background: var(--panel2); font-weight: 600; }
+.view { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 30px; }
+.view.active { display: block; }
+main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
+.page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.page-head h2 { font-size: 18px; font-weight: 600; }
+.page-sub { color: var(--muted); font-size: 12.5px; }
+.panelbox { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.panelbox h3 { font-size: 14px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mini-btn { font-size: 12px; color: var(--brand2); background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; cursor: pointer; font-family: inherit; }
+.mini-btn:hover { border-color: var(--brand); }
+.mini-btn.danger { color: #f08c8c; }
+.mini-btn.danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+/* ---------- 数据仪表盘 ---------- */
+.stat-row { display: grid; gap: 12px; margin-bottom: 12px; }
+.stat-row.c5 { grid-template-columns: repeat(5, 1fr); }
+.stat-row.c4 { grid-template-columns: repeat(4, 1fr); }
+.stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.stat-card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.stat-card .num { font-size: 26px; font-weight: 700; line-height: 1; }
+.stat-card .sub { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+.stat-card.ok .num { color: var(--brand2); }
+.stat-card.warn .num { color: var(--warn); }
+.stat-card.bad .num { color: var(--danger); }
+.dash-cols { display: grid; grid-template-columns: 1fr 1.2fr 1.2fr; gap: 12px; }
+.bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; font-size: 12.5px; }
+.bar-row .bname { width: 110px; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+.bar-row .btrack { flex: 1; height: 14px; background: var(--panel2); border-radius: 999px; overflow: hidden; }
+.bar-row .bfill { height: 100%; background: linear-gradient(90deg, var(--brand), var(--brand2)); border-radius: 999px; min-width: 2px; }
+.bar-row .bcount { width: 22px; font-weight: 600; flex-shrink: 0; }
+.alert-card { background: #2a1b1b; border: 1px solid #523030; border-left: 3px solid var(--danger); border-radius: 8px; padding: 9px 12px; margin-bottom: 9px; font-size: 12.5px; }
+.alert-card b { color: #f08c8c; }
+.alert-card .kv { margin-top: 3px; }
+.pie-wrap { display: flex; align-items: center; gap: 18px; }
+.pie-legend { font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
+.pie-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.maint-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+/* ---------- 保养点检 ---------- */
+.maint-cols { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; align-items: start; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-cell { min-height: 46px; background: var(--panel2); border-radius: 6px; padding: 4px 5px; font-size: 11px; position: relative; }
+.cal-cell.dim { opacity: 0.35; }
+.cal-cell.today { outline: 1.5px solid var(--brand2); }
+.cal-cell .d { color: var(--muted); font-size: 10.5px; }
+.cal-dot { display: flex; align-items: center; gap: 3px; margin-top: 3px; overflow: hidden; }
+.cal-dot i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.cal-dot.overdue i { background: var(--danger); }
+.cal-dot.soon i { background: var(--warn); }
+.cal-dot.later i { background: var(--brand2); }
+.cal-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); margin-top: 10px; }
+.cal-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.task-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 9px; font-size: 12.5px; }
+.task-card .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.task-card .head b { font-size: 13px; }
+.check-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+.check-item:last-child { border-bottom: none; }
+.check-item input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--brand); margin-top: 2px; cursor: pointer; flex-shrink: 0; }
+.check-item .ci-body { flex: 1; min-width: 0; }
+.check-item .tip { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.check-item .meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.check-item .meta img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.check-item.done .ci-main { color: var(--muted); text-decoration: line-through; }
+.up-btn { font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.up-btn:hover { color: var(--brand2); border-color: var(--brand); }
+.hist-item { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.hist-item:last-child { border-bottom: none; }
+.hist-item .hi-main { flex: 1; min-width: 0; }
+.hist-item .hi-main .t { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.form-grid label { font-size: 11.5px; color: var(--muted); display: block; margin-bottom: 3px; }
+.form-grid input, .form-grid select, .form-grid textarea { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; font-family: inherit; outline: none; }
+.form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { border-color: var(--brand); }
+.form-grid .full { grid-column: 1 / -1; }
+/* ---------- 图谱管理 ---------- */
+.kg-cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: stretch; }
+.kg-graph { position: relative; padding: 0; overflow: hidden; }
+.kg-graph svg { width: 100%; height: 620px; display: block; cursor: grab; }
+.kg-legend { position: absolute; top: 12px; left: 14px; z-index: 2; display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); background: rgba(15,20,25,.75); padding: 5px 10px; border-radius: 8px; }
+.kg-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; }
+.kg-node { cursor: pointer; }
+.kg-node rect { fill: var(--panel2); stroke: var(--border); stroke-width: 1.2; rx: 8; }
+.kg-node text { fill: var(--text); font-size: 12px; pointer-events: none; }
+.kg-node:hover rect { stroke: var(--brand2); }
+.kg-node.selected rect { stroke: var(--brand2); stroke-width: 2; }
+.kg-node.t-fault rect { stroke: #b3584f; fill: #2a1d1d; }
+.kg-node.t-cause rect { stroke: #a3814a; fill: #292219; }
+.kg-node.t-part rect { stroke: var(--brand); fill: #14261e; }
+.kg-node.t-device rect { stroke: #5a7ba6; fill: #1a2330; }
+.kg-edge { stroke: #37465a; stroke-width: 1.1; }
+.kg-side { display: flex; flex-direction: column; min-height: 0; }
+.mini-tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0; }
+.mini-tabs button { flex: 1; padding: 9px 0; background: none; border: none; color: var(--muted); font-size: 12.5px; cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
+.mini-tabs button.active { color: var(--brand2); border-bottom-color: var(--brand2); }
+.kg-tab { display: none; overflow-y: auto; flex: 1; min-height: 0; padding-right: 2px; }
+.kg-tab.active { display: block; }
+.tag-x { cursor: pointer; margin-left: 4px; color: var(--danger); font-size: 10px; }
+.doc-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.doc-item:last-child { border-bottom: none; }
+.doc-item a { color: var(--brand2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver-item { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; align-items: baseline; }
+.ver-item:last-child { border-bottom: none; }
+.ver-item .vtag { color: var(--brand2); font-weight: 600; flex-shrink: 0; }
+.ver-item .vtime { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+@media print {
+  body * { visibility: hidden !important; }
+  #print-area, #print-area * { visibility: visible !important; }
+  #print-area { position: absolute; left: 0; top: 0; width: 100%; color: #111; background: #fff; padding: 24px; }
+  #print-area table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #print-area th, #print-area td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
+}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">维</div>
+  <div><h1>Maint-Agent</h1><div class="sub">面向中小型机加工场景的设备维保智能体</div></div>
+  <nav class="topnav">
+    <a href="/">对话报修</a>
+    <a href="/dashboard">数据仪表盘</a>
+    <a href="/maint">保养点检</a>
+    <a class="active" href="/kgadmin">图谱管理</a>
+  </nav>
+  <div class="status">服务运行中</div>
+  
+</header>
+<section class="view active" id="view-kg">
+<section class="view" id="view-kg">
+  <div class="page-head">
+    <h2>知识图谱后台管理</h2>
+    <span class="page-sub" id="kg-ver"></span>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="mini-btn" onclick="editNode('fault',null)">＋ 新增故障</button>
+      <button class="mini-btn" onclick="editNode('cause',null)">＋ 新增诱因</button>
+      <button class="mini-btn" onclick="editNode('part',null)">＋ 新增备件</button>
+      <button class="mini-btn" onclick="$('kg-import-file').click()">⬆ Excel 批量导入</button>
+      <input type="file" id="kg-import-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(this)">
+    </span>
+  </div>
+  <div class="kg-cols">
+    <div class="panelbox kg-graph">
+      <div class="kg-legend">
+        <span><i style="background:#5a7ba6"></i>设备</span>
+        <span><i style="background:#b3584f"></i>故障</span>
+        <span><i style="background:#a3814a"></i>原因 / 方案</span>
+        <span><i style="background:var(--brand)"></i>备件</span>
+        <span style="color:var(--muted)">拖拽移动 · 点击编辑</span>
+      </div>
+      <svg id="kg-svg" viewBox="0 0 980 1180" preserveAspectRatio="xMidYMin meet"></svg>
+    </div>
+    <div class="panelbox kg-side">
+      <div class="mini-tabs">
+        <button class="active" onclick="switchKgTab(this,'edit')">节点编辑</button>
+        <button onclick="switchKgTab(this,'cases')">案例分类</button>
+        <button onclick="switchKgTab(this,'docs')">图纸文档</button>
+        <button onclick="switchKgTab(this,'vers')">版本记录</button>
+      </div>
+      <div class="kg-tab active" id="kgtab-edit"></div>
+      <div class="kg-tab" id="kgtab-cases"></div>
+      <div class="kg-tab" id="kgtab-docs"></div>
+      <div class="kg-tab" id="kgtab-vers"></div>
+    </div>
+  </div>
+</section>
+</section>
+<script>
+const $ = id => document.getElementById(id);
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function esc(s) { return escapeHtml(String(s == null ? "" : s)); }
+
+// ============================================================
+// 知识图谱后台管理
+// ============================================================
+let kgData = null, kgVersions = [], kgDocs = [];
+let kgPos = {};   // id -> {x,y,w,h}
+let kgDrag = null;
+const kgSvg = () => $("kg-svg");
+
+async function loadKg() {
+  try {
+    const [kg, vers, docs] = await Promise.all([
+      fetch("/api/kg").then(r => r.json()),
+      fetch("/api/kg/versions").then(r => r.json()),
+      fetch("/api/kg/docs").then(r => r.json()),
+    ]);
+    kgData = kg; kgVersions = vers; kgDocs = docs;
+    $("kg-ver").textContent = `图谱版本 v${kg.meta.version} · 覆盖 ${(kg.meta.devices || []).join("/")}`;
+    buildGraph();
+    renderCases();
+    renderDocs();
+    renderVersions();
+  } catch (e) { /* 忽略 */ }
+}
+
+function switchKgTab(btn, name) {
+  btn.parentElement.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  document.querySelectorAll(".kg-tab").forEach(t => t.classList.remove("active"));
+  $("kgtab-" + name).classList.add("active");
+}
+
+// ---------- 图谱可视化（SVG 拖拽） ----------
+function buildGraph() {
+  kgPos = {};
+  const nodes = [], edges = [];
+  const devices = (kgData.meta.devices || []).slice();
+  const faults = Object.entries(kgData.faults).sort((a, b) => a[1].device.localeCompare(b[1].device));
+
+  const deviceH = Math.max(devices.length, 1) * 44;
+  const causeIds = faults.flatMap(([, f]) => f.causes);
+  const partIds = [...new Set(causeIds.flatMap(cid => (kgData.causes[cid] || {}).parts || []))];
+  const deviceCnt = devices.length, faultCnt = faults.length;
+  const causeCnt = Math.max(causeIds.length, 1), partCnt = Math.max(partIds.length, 1);
+  const off = (cnt, i) => (1180 - 44) * (cnt ? i / (cnt - 1 || 1) : 0) + 20;
+
+  devices.forEach((dv, i) => {
+    const n = { id: "D:" + dv, type: "device", label: dv, x: 24, y: off(deviceCnt, i), w: 92, h: 32 };
+    nodes.push(n);
+  });
+  faults.forEach(([fid, f], i) => {
+    nodes.push({ id: fid, type: "fault", label: f.name, x: 168, y: off(faultCnt, i), w: 128, h: 34, fault: f });
+    edges.push(["D:" + f.device, fid]);
+  });
+  let ci = 0;
+  faults.forEach(([fid, f]) => {
+    f.causes.forEach(cid => {
+      const c = kgData.causes[cid];
+      if (!c) return;
+      nodes.push({ id: cid, type: "cause", label: c.name, x: 392, y: off(causeCnt, ci), w: 168, h: 30, cause: c });
+      edges.push([fid, cid]);
+      ci++;
+    });
+  });
+  partIds.forEach((pid, i) => {
+    const p = kgData.parts[pid];
+    if (!p) return;
+    nodes.push({ id: pid, type: "part", label: p.name, x: 660, y: off(partCnt, i), w: 140, h: 30, part: p });
+  });
+  causeIds.forEach(cid => {
+    const c = kgData.causes[cid];
+    (c ? c.parts : []).forEach(pid => { if (kgData.parts[pid]) edges.push([cid, pid]); });
+  });
+
+  nodes.forEach(n => { kgPos[n.id] = n; });
+
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = kgSvg();
+  svg.innerHTML = "";
+  const gEdge = document.createElementNS(NS, "g");
+  edges.forEach(([a, b]) => {
+    const ln = document.createElementNS(NS, "line");
+    ln.setAttribute("class", "kg-edge");
+    ln.dataset.from = a; ln.dataset.to = b;
+    gEdge.appendChild(ln);
+  });
+  svg.appendChild(gEdge);
+  const gNode = document.createElementNS(NS, "g");
+  nodes.forEach(n => {
+    const g = document.createElementNS(NS, "g");
+    g.setAttribute("class", `kg-node t-${n.type}`);
+    g.dataset.id = n.id;
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("width", n.w); rect.setAttribute("height", n.h); rect.setAttribute("rx", 8);
+    const text = document.createElementNS(NS, "text");
+    text.setAttribute("x", n.w / 2); text.setAttribute("y", n.h / 2 + 4);
+    text.setAttribute("text-anchor", "middle");
+    const maxChars = Math.floor((n.w - 12) / 12);
+    text.textContent = n.label.length > maxChars ? n.label.slice(0, maxChars - 1) + "…" : n.label;
+    g.appendChild(rect); g.appendChild(text);
+    g.style.transform = `translate(${n.x}px,${n.y}px)`;
+    g.addEventListener("mousedown", ev => startDrag(ev, n));
+    g.addEventListener("click", () => { if (!kgDrag) editNode(n.type, n.id); });
+    gNode.appendChild(g);
+  });
+  svg.appendChild(gNode);
+  redrawEdges();
+}
+
+function redrawEdges() {
+  kgSvg().querySelectorAll(".kg-edge").forEach(ln => {
+    const a = kgPos[ln.dataset.from], b = kgPos[ln.dataset.to];
+    if (!a || !b) return;
+    ln.setAttribute("x1", a.x + a.w); ln.setAttribute("y1", a.y + a.h / 2);
+    ln.setAttribute("x2", b.x); ln.setAttribute("y2", b.y + b.h / 2);
+  });
+}
+
+function startDrag(ev, node) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const toSvg = (cx, cy) => {
+    const p = kgSvg().createSVGPoint();
+    p.x = cx; p.y = cy;
+    return p.matrixTransform(kgSvg().getScreenCTM().inverse());
+  };
+  const cur = toSvg(ev.clientX, ev.clientY);
+  kgDrag = { node, dx: cur.x - node.x, dy: cur.y - node.y };
+  const move = e => {
+    const q = toSvg(e.clientX, e.clientY);
+    node.x = Math.max(0, q.x - kgDrag.dx);
+    node.y = Math.max(0, q.y - kgDrag.dy);
+    const g = kgSvg().querySelector(`.kg-node[data-id="${CSS.escape(node.id)}"]`);
+    if (g) g.style.transform = `translate(${node.x}px,${node.y}px)`;
+    redrawEdges();
+  };
+  const up = () => {
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    setTimeout(() => { kgDrag = null; }, 0);
+  };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+
+// ---------- 节点编辑 ----------
+function editNode(type, id) {
+  switchKgTab(document.querySelector("#view-kg .mini-tabs button"), "edit");
+  const el = $("kgtab-edit");
+  const devOpts = dv => (kgData.meta.devices || []).map(d => `<option${d === dv ? " selected" : ""}>${d}</option>`).join("");
+  const partOpts = (sel, multi) => Object.entries(kgData.parts).map(([pid, p]) =>
+    `<option value="${pid}"${multi && sel.includes(pid) ? " selected" : ""}>${esc(p.name)}</option>`).join("");
+  if (type === "fault") {
+    const f = id ? kgData.faults[id] : null;
+    if (id && !f) return;
+    el.innerHTML = `
+      <h3 style="color:var(--brand2)">${f ? "编辑故障节点" : "新增故障节点"}</h3>
+      <div class="form-grid">
+        <input type="hidden" id="ef-id" value="${f ? esc(id) : ""}">
+        <div class="full"><label>故障名称 *</label><input id="ef-name" value="${f ? esc(f.name) : ""}" placeholder="如：主轴过热"></div>
+        <div><label>设备</label><select id="ef-device">${devOpts(f ? f.device : "VMC850")}</select></div>
+        <div><label>严重度</label><select id="ef-sev">${["高", "中", "低"].map(s => `<option${f && f.severity === s ? " selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div class="full"><label>报警码（逗号/空格分隔）</label><input id="ef-alarms" value="${f ? esc(f.alarm_codes.join(",")) : ""}" placeholder="如：751, 752"></div>
+        <div class="full"><label>故障现象</label><input id="ef-phen" value="${f ? esc(f.phenomenon) : ""}"></div>
+        <div class="full"><label>风险提示</label><input id="ef-risk" value="${f ? esc(f.risk_note) : ""}"></div>
+        <div class="full"><label>标签分类（逗号分隔）</label><input id="ef-tags" value="${f ? esc((f.tags || []).join(",")) : ""}" placeholder="如：主轴, 温度类"></div>
+        <div class="full">
+          <button class="mini-btn" onclick="saveNode('fault')">保存（图谱版本 +0.1）</button>
+          ${f ? `<button class="mini-btn danger" onclick="deleteNode('fault','${esc(id)}')">删除该故障</button>` : ""}
+        </div>
+      </div>`;
+  } else if (type === "cause") {
+    const c = id ? kgData.causes[id] : null;
+    if (id && !c) return;
+    let faultId = "";
+    if (c) faultId = (Object.entries(kgData.faults).find(([, f]) => f.causes.includes(id)) || [])[0] || "";
+    const faultOpts = fid => Object.entries(kgData.faults).map(([k, f]) => `<option value="${k}"${k === fid ? " selected" : ""}>${esc(f.name)}（${f.device}）</option>`).join("");
+    el.innerHTML = `
+      <h3 style="color:var(--brand2)">${c ? "编辑诱因节点" : "新增诱因节点"}</h3>
+      <div class="form-grid">
+        <input type="hidden" id="ec-id" value="${c ? esc(id) : ""}">
+        <div class="full"><label>所属故障 *</label><select id="ec-fault">${faultOpts(faultId)}</select></div>
+        <div class="full"><label>诱因名称 *</label><input id="ec-name" value="${c ? esc(c.name) : ""}" placeholder="如：润滑泵电机烧毁"></div>
+        <div><label>排查成本</label><select id="ec-cost">${["低", "中", "高"].map(s => `<option${c && c.cost === s ? " selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div><label>风险等级</label><select id="ec-risk">${["低", "中", "高"].map(s => `<option${c && c.risk === s ? " selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div class="full"><label>先验概率（0~1）</label><input id="ec-prob" type="number" step="0.05" min="0" max="1" value="${c ? c.prob : 0.1}"></div>
+        <div class="full"><label>排查步骤（每行一步）</label><textarea id="ec-steps" rows="4">${c ? esc(c.check_steps.join("\n")) : ""}</textarea></div>
+        <div class="full"><label>涉及备件（Ctrl 多选）</label><select id="ec-parts" multiple size="4">${partOpts(c ? c.parts : [], true)}</select></div>
+        <div class="full">
+          <button class="mini-btn" onclick="saveNode('cause')">保存（图谱版本 +0.1）</button>
+          ${c ? `<button class="mini-btn danger" onclick="deleteNode('cause','${esc(id)}')">删除该诱因</button>` : ""}
+        </div>
+      </div>`;
+  } else if (type === "part") {
+    const p = id ? kgData.parts[id] : null;
+    if (id && !p) return;
+    el.innerHTML = `
+      <h3 style="color:var(--brand2)">${p ? "编辑备件节点" : "新增备件节点"}</h3>
+      <div class="form-grid">
+        <input type="hidden" id="ep-id" value="${p ? esc(id) : ""}">
+        <div class="full"><label>备件名称 *</label><input id="ep-name" value="${p ? esc(p.name) : ""}"></div>
+        <div class="full"><label>型号</label><input id="ep-model" value="${p ? esc(p.model) : ""}"></div>
+        <div><label>价格 / 说明</label><input id="ep-price" value="${p ? esc(p.price_note) : ""}"></div>
+        <div><label>库存</label><input id="ep-stock" type="number" value="${p ? p.stock : 0}"></div>
+        <div class="full">
+          <button class="mini-btn" onclick="saveNode('part')">保存（图谱版本 +0.1）</button>
+          ${p ? `<button class="mini-btn danger" onclick="deleteNode('part','${esc(id)}')">删除该备件</button>` : ""}
+        </div>
+      </div>`;
+  }
+}
+
+async function saveNode(type) {
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+  let res;
+  if (type === "fault") {
+    res = await post("/api/kg/fault/save", {
+      id: $("ef-id").value, name: $("ef-name").value, device: $("ef-device").value,
+      severity: $("ef-sev").value, alarm_codes: $("ef-alarms").value,
+      phenomenon: $("ef-phen").value, risk_note: $("ef-risk").value, tags: $("ef-tags").value,
+    });
+  } else if (type === "cause") {
+    res = await post("/api/kg/cause/save", {
+      id: $("ec-id").value, fault_id: $("ec-fault").value, name: $("ec-name").value,
+      cost: $("ec-cost").value, risk: $("ec-risk").value, prob: +$("ec-prob").value,
+      check_steps: $("ec-steps").value, parts: [...$("ec-parts").selectedOptions].map(o => o.value),
+    });
+  } else {
+    res = await post("/api/kg/part/save", {
+      id: $("ep-id").value, name: $("ep-name").value, model: $("ep-model").value,
+      price_note: $("ep-price").value, stock: +$("ep-stock").value,
+    });
+  }
+  alert(res.ok ? `已保存，图谱版本 v${res.version}` : (res.error || "保存失败"));
+  if (res.ok) { loadKg(); }
+}
+
+async function deleteNode(type, id) {
+  if (!confirm("确认删除该节点？此操作会写入版本记录。")) return;
+  const url = type === "fault" ? "/api/kg/fault/delete" : type === "cause" ? "/api/kg/cause/delete" : "/api/kg/part/delete";
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }).then(r => r.json());
+  alert(res.ok ? `已删除，图谱版本 v${res.version}` : (res.error || "删除失败"));
+  if (res.ok) { $("kgtab-edit").innerHTML = ""; loadKg(); }
+}
+
+// ---------- 案例分类 ----------
+function renderCases() {
+  const el = $("kgtab-cases");
+  const allTags = [...new Set(Object.values(kgData.faults).flatMap(f => f.tags || []))];
+  let html = `<div class="kv" style="margin-bottom:10px">标签分类：
+    ${allTags.length ? allTags.map(t => `<span class="tag" style="color:var(--brand2)">${esc(t)}</span>`).join("") : '<span class="tag">暂无标签（点击下方 ＋添加标签）</span>'}</div>`;
+  html += Object.entries(kgData.faults).map(([fid, f]) => `
+    <div class="row-card"><div class="head"><b>${esc(f.name)}</b>
+        <span style="display:flex;gap:6px;align-items:center">
+          <button class="mini-btn" onclick="editNode('fault','${fid}')">编辑</button>
+          <button class="mini-btn danger" onclick="deleteNode('fault','${fid}')">删除</button>
+        </span></div>
+      <div class="kv">${esc(f.device)}｜严重度 ${esc(f.severity)}｜诱因 ${f.causes.length} 条｜报警码 ${esc(f.alarm_codes.join("/"))}</div>
+      <div style="margin-top:5px">${(f.tags || []).map(t => `<span class="tag">${esc(t)}<span class="tag-x" onclick="removeTag('${fid}','${esc(t)}')">✕</span></span>`).join("")}
+        <span class="tag" style="cursor:pointer;color:var(--brand2)" onclick="addTag('${fid}')">＋标签</span></div>
+      <div style="margin-top:6px">${f.causes.map(cid => {
+        const c = kgData.causes[cid];
+        return c ? `<span class="tag" style="cursor:pointer;margin:2px 4px 2px 0" onclick="editNode('cause','${cid}')">${esc(c.name)} ✎</span>` : "";
+      }).join("")}
+        <span class="tag" style="cursor:pointer;color:var(--brand2)" onclick="editNode('cause')">＋诱因</span></div>
+    </div>`).join("");
+  el.innerHTML = html;
+}
+
+function faultPayload(fid) {
+  const f = kgData.faults[fid];
+  return { ...f, id: fid, tags: (f.tags || []).join(","), alarm_codes: (f.alarm_codes || []).join(",") };
+}
+
+async function addTag(fid) {
+  const t = prompt("输入标签名称（如：主轴 / 润滑类）：");
+  if (!t || !t.trim()) return;
+  const body = faultPayload(fid);
+  body.tags = [...new Set([...(kgData.faults[fid].tags || []), t.trim()])].join(",");
+  const res = await fetch("/api/kg/fault/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+  if (res.ok) loadKg(); else alert(res.error || "保存失败");
+}
+
+async function removeTag(fid, tag) {
+  const body = faultPayload(fid);
+  body.tags = (kgData.faults[fid].tags || []).filter(x => x !== tag).join(",");
+  const res = await fetch("/api/kg/fault/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+  if (res.ok) loadKg(); else alert(res.error || "保存失败");
+}
+
+// ---------- 图纸 / 维修文档 ----------
+function renderDocs() {
+  const el = $("kgtab-docs");
+  el.innerHTML = `
+    <div class="form-grid" style="margin:0 0 12px">
+      <div class="full"><label>关联故障</label><select id="doc-fault">${Object.entries(kgData.faults).map(([k, f]) => `<option value="${k}">${esc(f.name)}（${f.device}）</option>`).join("")}</select></div>
+      <div class="full"><label>上传图纸 / 维修文档</label><input type="file" id="doc-file" onchange="uploadDoc()"></div>
+    </div>
+    ${kgDocs.length ? kgDocs.map(d => `
+      <div class="doc-item"><span style="flex-shrink:0" class="tag">${esc(d.fault_name)}</span>
+        <a href="/uploads/${esc(d.file)}" target="_blank" title="${esc(d.name)}">📄 ${esc(d.name)}</a>
+        <span style="display:flex;gap:6px;align-items:center;flex-shrink:0"><span class="tag">${esc(d.time)}</span>
+        <button class="del-btn" onclick="delDoc('${d.id}')">删除</button></span></div>`).join("")
+      : '<div class="empty">暂无文档，选择故障后上传</div>'}`;
+}
+
+async function uploadDoc() {
+  const file = $("doc-file").files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file); fd.append("fault_id", $("doc-fault").value);
+  const res = await fetch("/api/kg/docs/upload", { method: "POST", body: fd }).then(r => r.json());
+  if (res.ok) { alert("文档已上传并关联故障"); loadKg(); }
+  else { alert(res.error || "上传失败"); renderDocs(); }
+}
+
+async function delDoc(did) {
+  if (!confirm("确认删除该文档？")) return;
+  await fetch("/api/kg/docs/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: did }) });
+  loadKg();
+}
+
+// ---------- Excel 批量导入 ----------
+async function importExcel(inp) {
+  const file = inp.files[0];
+  if (!file) return;
+  const fd = new FormData(); fd.append("file", file);
+  const res = await fetch("/api/kg/import", { method: "POST", body: fd }).then(r => r.json());
+  inp.value = "";
+  if (res.ok) {
+    alert(`导入完成：新增 ${res.added_faults} 个故障、${res.added_causes} 条诱因，跳过重复 ${res.skipped} 条，图谱版本 v${res.version}`);
+    loadKg();
+  } else alert(res.error || "导入失败，请确认列名：设备/故障名称/报警码/故障现象/严重度/诱因/排查步骤/成本/风险/先验概率/备件/标签");
+}
+
+// ---------- 版本记录 ----------
+function renderVersions() {
+  $("kgtab-vers").innerHTML = kgData ? `
+    <div class="kv" style="margin-bottom:10px">当前版本：<b style="color:var(--brand2)">v${kgData.meta.version}</b>　每次增删改自动 +0.1，可追溯</div>
+    ${kgVersions.length ? kgVersions.map(v => `
+      <div class="ver-item"><span class="vtag">v${esc(v.version)}</span><span>${esc(v.action)}</span><span class="vtime">${esc(v.time)}</span></div>`).join("")
+      : '<div class="empty">暂无变更记录（保存任意节点后生成）</div>'}` : "";
+}
+
+
+loadKg();
+</script>
+</body>
+</html>

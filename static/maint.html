@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maint-Agent · 预防性保养与点检</title>
+<style>
+:root {
+  --bg: #0f1419; --panel: #1a2129; --panel2: #212b36; --border: #2e3a47;
+  --text: #e6edf3; --muted: #8b98a5; --brand: #2ea86c; --brand2: #35c07e;
+  --warn: #e5a53c; --danger: #e05d5d;
+  font-size: 14px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: "Microsoft YaHei", system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+header .logo { width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(135deg, var(--brand), #1d7a4e); display: flex; align-items: center; justify-content: center; font-weight: bold; }
+header h1 { font-size: 16px; font-weight: 600; }
+header .sub { color: var(--muted); font-size: 12px; }
+header .status { margin-left: auto; font-size: 12px; color: var(--brand2); display: flex; align-items: center; gap: 6px; }
+header .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--brand2); }
+header .reset-btn { margin-left: 14px; font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+header .reset-btn:hover { color: var(--brand2); border-color: var(--brand); }
+main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
+/* 左侧对话区 */
+.chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
+.messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.msg { max-width: 82%; padding: 12px 14px; border-radius: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.msg.user { align-self: flex-end; background: #24406b; border-bottom-right-radius: 4px; }
+.msg.bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.msg.bot b { color: var(--brand2); }
+.trace { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.trace span { font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; }
+.msg.bot .bot-row { display: flex; align-items: flex-start; gap: 8px; }
+.msg.bot .bot-body { flex: 1; min-width: 0; }
+.tts-btn { flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--muted); cursor: pointer; font-size: 14px; }
+.tts-btn:hover { color: var(--brand2); border-color: var(--brand); }
+.approve-btn { font-size: 12px; color: #fff; background: var(--brand2); border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+.approve-btn:hover { opacity: 0.9; }
+.typing { color: var(--muted); font-size: 12px; padding: 4px 14px; display: none; }
+.suggestions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 10px; }
+.suggestions button { font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+.suggestions button:hover { color: var(--brand2); border-color: var(--brand); }
+.inputbar { display: flex; gap: 10px; padding: 14px 20px 18px; }
+.inputbar textarea { flex: 1; resize: none; height: 52px; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 14px; font-family: inherit; outline: none; }
+.inputbar textarea:focus { border-color: var(--brand); }
+.inputbar button { width: 96px; background: var(--brand); color: #fff; border: none; border-radius: 10px; font-size: 15px; cursor: pointer; }
+.inputbar button:disabled { opacity: 0.5; cursor: default; }
+.inputbar .mic { width: 52px; font-size: 20px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
+.inputbar .mic.listening { color: #fff; background: var(--danger); border-color: var(--danger); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.75; } }
+/* 右侧数据面板 */
+.panel { display: flex; flex-direction: column; min-height: 0; }
+.tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel); }
+.tabs button { flex: 1; padding: 12px 0; background: none; border: none; color: var(--muted); font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; }
+.tabs button.active { color: var(--brand2); border-bottom-color: var(--brand2); }
+.tabbody { flex: 1; overflow-y: auto; padding: 16px; display: none; }
+.tabbody.active { display: block; }
+.fault-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.fault-card h3 { font-size: 14px; color: var(--brand2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tag { font-size: 11px; background: var(--panel2); color: var(--muted); border-radius: 999px; padding: 1px 8px; }
+.cause { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 4px 0 0 14px; }
+.cause .num { width: 18px; height: 18px; border-radius: 50%; background: var(--panel2); color: var(--text); font-size: 11px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.row-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; font-size: 13px; }
+.row-card .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px; }
+.row-card .head b { font-size: 13.5px; }
+.pill { font-size: 11px; border-radius: 999px; padding: 2px 9px; }
+.pill.ok { background: #123527; color: #4cd695; }
+.pill.zero { background: #3a2323; color: #f08c8c; }
+.pill.mid { background: #3a2f1c; color: #eec06a; }
+.kv { color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+.devbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0 10px; }
+.dev-label { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.dev-pill { font-size: 12px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line, #2a3550); background: transparent; color: var(--muted); cursor: pointer; }
+.dev-pill:hover { color: var(--brand2, #7cc4ff); border-color: var(--brand2, #7cc4ff); }
+.dev-pill.active { background: var(--brand2, #7cc4ff); border-color: var(--brand2, #7cc4ff); color: #08101d; font-weight: 600; }
+.del-btn { font-size: 11px; color: #f08c8c; background: none; border: 1px solid #3a2323; border-radius: 999px; padding: 2px 10px; cursor: pointer; flex-shrink: 0; }
+.del-btn:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
+.empty { color: var(--muted); font-size: 13px; text-align: center; padding: 30px 0; }
+/* ---------- 顶部菜单 & 多页视图 ---------- */
+.topnav { display: flex; gap: 4px; margin-left: 20px; }
+.topnav a { text-decoration: none; }
+.topnav button, .topnav a { padding: 7px 16px; background: none; border: none; color: var(--muted); font-size: 13.5px; cursor: pointer; border-radius: 8px; font-family: inherit; }
+.topnav button:hover, .topnav a:hover { color: var(--text); background: var(--panel2); }
+.topnav button.active, .topnav a.active { color: var(--brand2); background: var(--panel2); font-weight: 600; }
+.view { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 30px; }
+.view.active { display: block; }
+main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
+.page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.page-head h2 { font-size: 18px; font-weight: 600; }
+.page-sub { color: var(--muted); font-size: 12.5px; }
+.panelbox { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.panelbox h3 { font-size: 14px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mini-btn { font-size: 12px; color: var(--brand2); background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; cursor: pointer; font-family: inherit; }
+.mini-btn:hover { border-color: var(--brand); }
+.mini-btn.danger { color: #f08c8c; }
+.mini-btn.danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+/* ---------- 数据仪表盘 ---------- */
+.stat-row { display: grid; gap: 12px; margin-bottom: 12px; }
+.stat-row.c5 { grid-template-columns: repeat(5, 1fr); }
+.stat-row.c4 { grid-template-columns: repeat(4, 1fr); }
+.stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.stat-card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.stat-card .num { font-size: 26px; font-weight: 700; line-height: 1; }
+.stat-card .sub { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+.stat-card.ok .num { color: var(--brand2); }
+.stat-card.warn .num { color: var(--warn); }
+.stat-card.bad .num { color: var(--danger); }
+.dash-cols { display: grid; grid-template-columns: 1fr 1.2fr 1.2fr; gap: 12px; }
+.bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; font-size: 12.5px; }
+.bar-row .bname { width: 110px; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+.bar-row .btrack { flex: 1; height: 14px; background: var(--panel2); border-radius: 999px; overflow: hidden; }
+.bar-row .bfill { height: 100%; background: linear-gradient(90deg, var(--brand), var(--brand2)); border-radius: 999px; min-width: 2px; }
+.bar-row .bcount { width: 22px; font-weight: 600; flex-shrink: 0; }
+.alert-card { background: #2a1b1b; border: 1px solid #523030; border-left: 3px solid var(--danger); border-radius: 8px; padding: 9px 12px; margin-bottom: 9px; font-size: 12.5px; }
+.alert-card b { color: #f08c8c; }
+.alert-card .kv { margin-top: 3px; }
+.pie-wrap { display: flex; align-items: center; gap: 18px; }
+.pie-legend { font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
+.pie-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.maint-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+/* ---------- 保养点检 ---------- */
+.maint-cols { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; align-items: start; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-cell { min-height: 46px; background: var(--panel2); border-radius: 6px; padding: 4px 5px; font-size: 11px; position: relative; }
+.cal-cell.dim { opacity: 0.35; }
+.cal-cell.today { outline: 1.5px solid var(--brand2); }
+.cal-cell .d { color: var(--muted); font-size: 10.5px; }
+.cal-dot { display: flex; align-items: center; gap: 3px; margin-top: 3px; overflow: hidden; }
+.cal-dot i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.cal-dot.overdue i { background: var(--danger); }
+.cal-dot.soon i { background: var(--warn); }
+.cal-dot.later i { background: var(--brand2); }
+.cal-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); margin-top: 10px; }
+.cal-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.task-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 9px; font-size: 12.5px; }
+.task-card .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.task-card .head b { font-size: 13px; }
+.check-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+.check-item:last-child { border-bottom: none; }
+.check-item input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--brand); margin-top: 2px; cursor: pointer; flex-shrink: 0; }
+.check-item .ci-body { flex: 1; min-width: 0; }
+.check-item .tip { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.check-item .meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.check-item .meta img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.check-item.done .ci-main { color: var(--muted); text-decoration: line-through; }
+.up-btn { font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.up-btn:hover { color: var(--brand2); border-color: var(--brand); }
+.hist-item { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.hist-item:last-child { border-bottom: none; }
+.hist-item .hi-main { flex: 1; min-width: 0; }
+.hist-item .hi-main .t { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.form-grid label { font-size: 11.5px; color: var(--muted); display: block; margin-bottom: 3px; }
+.form-grid input, .form-grid select, .form-grid textarea { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; font-family: inherit; outline: none; }
+.form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { border-color: var(--brand); }
+.form-grid .full { grid-column: 1 / -1; }
+/* ---------- 图谱管理 ---------- */
+.kg-cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: stretch; }
+.kg-graph { position: relative; padding: 0; overflow: hidden; }
+.kg-graph svg { width: 100%; height: 620px; display: block; cursor: grab; }
+.kg-legend { position: absolute; top: 12px; left: 14px; z-index: 2; display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); background: rgba(15,20,25,.75); padding: 5px 10px; border-radius: 8px; }
+.kg-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; }
+.kg-node { cursor: pointer; }
+.kg-node rect { fill: var(--panel2); stroke: var(--border); stroke-width: 1.2; rx: 8; }
+.kg-node text { fill: var(--text); font-size: 12px; pointer-events: none; }
+.kg-node:hover rect { stroke: var(--brand2); }
+.kg-node.selected rect { stroke: var(--brand2); stroke-width: 2; }
+.kg-node.t-fault rect { stroke: #b3584f; fill: #2a1d1d; }
+.kg-node.t-cause rect { stroke: #a3814a; fill: #292219; }
+.kg-node.t-part rect { stroke: var(--brand); fill: #14261e; }
+.kg-node.t-device rect { stroke: #5a7ba6; fill: #1a2330; }
+.kg-edge { stroke: #37465a; stroke-width: 1.1; }
+.kg-side { display: flex; flex-direction: column; min-height: 0; }
+.mini-tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0; }
+.mini-tabs button { flex: 1; padding: 9px 0; background: none; border: none; color: var(--muted); font-size: 12.5px; cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
+.mini-tabs button.active { color: var(--brand2); border-bottom-color: var(--brand2); }
+.kg-tab { display: none; overflow-y: auto; flex: 1; min-height: 0; padding-right: 2px; }
+.kg-tab.active { display: block; }
+.tag-x { cursor: pointer; margin-left: 4px; color: var(--danger); font-size: 10px; }
+.doc-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.doc-item:last-child { border-bottom: none; }
+.doc-item a { color: var(--brand2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver-item { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; align-items: baseline; }
+.ver-item:last-child { border-bottom: none; }
+.ver-item .vtag { color: var(--brand2); font-weight: 600; flex-shrink: 0; }
+.ver-item .vtime { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+@media print {
+  body * { visibility: hidden !important; }
+  #print-area, #print-area * { visibility: visible !important; }
+  #print-area { position: absolute; left: 0; top: 0; width: 100%; color: #111; background: #fff; padding: 24px; }
+  #print-area table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #print-area th, #print-area td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
+}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">维</div>
+  <div><h1>Maint-Agent</h1><div class="sub">面向中小型机加工场景的设备维保智能体</div></div>
+  <nav class="topnav">
+    <a href="/">对话报修</a>
+    <a href="/dashboard">数据仪表盘</a>
+    <a class="active" href="/maint">保养点检</a>
+    <a href="/kgadmin">图谱管理</a>
+  </nav>
+  <div class="status">服务运行中</div>
+  
+</header>
+<section class="view active" id="view-maint">
+<section class="view" id="view-maint">
+  <div class="page-head">
+    <h2>预防性保养 &amp; 点检</h2>
+    <span class="page-sub">保养周期日历 · 线上点检 · 历史记录可导出 PDF</span>
+  </div>
+  <div class="maint-cols">
+    <div>
+      <div class="panelbox">
+        <h3>保养周期日历<span class="page-sub" id="cal-title"></span></h3>
+        <div class="cal-grid" id="cal-head"></div>
+        <div class="cal-grid" id="cal"></div>
+        <div class="cal-legend">
+          <span><i style="background:var(--danger)"></i>已逾期</span>
+          <span><i style="background:var(--warn)"></i>3 天内到期</span>
+          <span><i style="background:var(--brand2)"></i>本月到期</span>
+        </div>
+      </div>
+      <div class="panelbox" style="margin-top:14px">
+        <h3>周期保养任务<button class="mini-btn" onclick="toggleTaskForm()">＋ 新增任务</button></h3>
+        <div id="maint-tasks"></div>
+        <div id="task-form" class="form-grid" style="display:none">
+          <div><label>保养项目 *</label><input id="tf-name" placeholder="如：主轴润滑"></div>
+          <div><label>设备</label><select id="tf-device"><option>VMC850</option><option>VMC650</option></select></div>
+          <div><label>周期（天）</label><input id="tf-cycle" type="number" value="30" min="1"></div>
+          <div><label>责任人</label><input id="tf-owner" placeholder="如：张工"></div>
+          <div class="full"><label>上次执行日</label><input id="tf-last" type="date"></div>
+          <div class="full"><label>作业要点</label><input id="tf-note" placeholder="如：加注至观察窗中线"></div>
+          <div class="full"><button class="mini-btn" onclick="addTask()">保存任务</button></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="panelbox"><h3>今日点检清单<span class="page-sub" id="ck-date"></span></h3><div id="checklist"></div></div>
+      <div class="panelbox" style="margin-top:14px">
+        <h3>保养历史记录<button class="mini-btn" onclick="exportHistoryPdf()">⬇ 导出 PDF</button></h3>
+        <div id="maint-history"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 知识图谱管理 ========== -->
+<section class="view" id="view-kg">
+  <div class="page-head">
+    <h2>知识图谱后台管理</h2>
+    <span class="page-sub" id="kg-ver"></span>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="mini-btn" onclick="editNode('fault',null)">＋ 新增故障</button>
+      <button class="mini-btn" onclick="editNode('cause',null)">＋ 新增诱因</button>
+      <button class="mini-btn" onclick="editNode('part',null)">＋ 新增备件</button>
+      <button class="mini-btn" onclick="$('kg-import-file').click()">⬆ Excel 批量导入</button>
+      <input type="file" id="kg-import-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(this)">
+    </span>
+  </div>
+  <div class="kg-cols">
+    <div class="panelbox kg-graph">
+      <div class="kg-legend">
+        <span><i style="background:#5a7ba6"></i>设备</span>
+        <span><i style="background:#b3584f"></i>故障</span>
+        <span><i style="background:#a3814a"></i>原因 / 方案</span>
+        <span><i style="background:var(--brand)"></i>备件</span>
+        <span style="color:var(--muted)">拖拽移动 · 点击编辑</span>
+      </div>
+      <svg id="kg-svg" viewBox="0 0 980 1180" preserveAspectRatio="xMidYMin meet"></svg>
+    </div>
+    <div class="panelbox kg-side">
+      <div class="mini-tabs">
+        <button class="active" onclick="switchKgTab(this,'edit')">节点编辑</button>
+        <button onclick="switchKgTab(this,'cases')">案例分类</button>
+        <button onclick="switchKgTab(this,'docs')">图纸文档</button>
+        <button onclick="switchKgTab(this,'vers')">版本记录</button>
+      </div>
+      <div class="kg-tab active" id="kgtab-edit"></div>
+      <div class="kg-tab" id="kgtab-cases"></div>
+      <div class="kg-tab" id="kgtab-docs"></div>
+      <div class="kg-tab" id="kgtab-vers"></div>
+    </div>
+  </div>
+</section>
+</section>
+<script>
+const $ = id => document.getElementById(id);
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function esc(s) { return escapeHtml(String(s == null ? "" : s)); }
+
+// ============================================================
+// 预防性保养 & 点检
+// ============================================================
+let maintTasks = [], maintHist = [];
+
+async function loadMaint() {
+  try {
+    const [tasks, hist, ck] = await Promise.all([
+      fetch("/api/maint/tasks").then(r => r.json()),
+      fetch("/api/maint/history").then(r => r.json()),
+      fetch("/api/maint/checklist").then(r => r.json()),
+    ]);
+    maintTasks = tasks; maintHist = hist;
+    renderCalendar(tasks);
+    renderTasks(tasks);
+    renderChecklist(ck);
+    renderHistory(hist);
+  } catch (e) { /* 忽略 */ }
+}
+
+function toggleTaskForm() {
+  const f = $("task-form");
+  f.style.display = f.style.display === "none" ? "grid" : "none";
+  $("tf-last").value = new Date().toISOString().slice(0, 10);
+}
+
+async function addTask() {
+  const body = {
+    name: $("tf-name").value, device: $("tf-device").value,
+    cycle_days: +$("tf-cycle").value || 30, owner: $("tf-owner").value,
+    last_done: $("tf-last").value, note: $("tf-note").value,
+  };
+  if (!body.name.trim()) { alert("请填写保养项目名称"); return; }
+  await fetch("/api/maint/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  loadMaint();
+}
+
+function renderCalendar(tasks) {
+  const now = new Date();
+  const y = now.getFullYear(), mo = now.getMonth();
+  $("cal-title").textContent = `${y} 年 ${mo + 1} 月`;
+  const start = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  $("cal-head").innerHTML = ["日", "一", "二", "三", "四", "五", "六"].map(w => `<div style="text-align:center;color:var(--muted);font-size:11px;padding:2px 0">${w}</div>`).join("");
+  // 把每个任务按周期铺到本月内的到期日
+  const marks = {};  // date -> [{name, overdue}]
+  tasks.forEach(t => {
+    let due = t.next_due;
+    for (let i = 0; i < 40 && due; i++) {
+      const [yy, mm] = due.split("-").map(Number);
+      if (yy > y || (yy === y && mm > mo + 1)) break;
+      if (yy === y && mm === mo + 1) {
+        (marks[due] = marks[due] || []).push({ name: t.name, overdue: t.overdue && due === t.next_due });
+      }
+      const d = new Date(due); d.setDate(d.getDate() + t.cycle_days);
+      due = d.toISOString().slice(0, 10);
+    }
+  });
+  let cells = "";
+  for (let i = 0; i < start; i++) cells += '<div class="cal-cell dim"></div>';
+  for (let day = 1; day <= days; day++) {
+    const ds = `${y}-${String(mo + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const list = marks[ds] || [];
+    const dots = list.slice(0, 2).map(m => {
+      const cls = m.overdue ? "overdue" : (ds <= addDays(todayStr, 3) ? "soon" : "later");
+      return `<span class="cal-dot ${cls}"><i></i>${esc(m.name.slice(0, 5))}</span>`;
+    }).join("");
+    cells += `<div class="cal-cell${ds === todayStr ? " today" : ""}"><span class="d">${day}</span>${dots}</div>`;
+  }
+  $("cal").innerHTML = cells;
+}
+
+function addDays(dateStr, n) {
+  const d = new Date(dateStr); d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function renderTasks(tasks) {
+  const today = new Date().toISOString().slice(0, 10);
+  $("maint-tasks").innerHTML = tasks.map(t => {
+    const pill = t.overdue ? '<span class="pill zero">已逾期</span>'
+      : (t.next_due <= addDays(today, 3) ? '<span class="pill mid">即将到期</span>' : '<span class="pill ok">正常</span>');
+    return `<div class="task-card"><div class="head"><b>${esc(t.name)}</b><span style="display:flex;gap:6px;align-items:center">${pill}
+        <button class="del-btn" onclick="delTask('${t.id}')">删除</button></span></div>
+      <div class="kv">${esc(t.device)}｜周期 ${t.cycle_days} 天｜上次 ${esc(t.last_done)}｜下次 ${esc(t.next_due)}｜${esc(t.owner)}${t.note ? "<br>要点：" + esc(t.note) : ""}</div>
+      <div style="margin-top:8px"><button class="mini-btn" onclick="doneTask('${t.id}')">✓ 完成本次保养</button></div></div>`;
+  }).join("");
+}
+
+async function doneTask(tid) {
+  const note = prompt("填写本次保养执行情况（可留空）：") ?? null;
+  if (note === null) return;
+  await fetch("/api/maint/tasks/done", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task_id: tid, note }) });
+  loadMaint();
+}
+
+async function delTask(tid) {
+  if (!confirm(`确认删除保养任务 ${tid}？`)) return;
+  await fetch("/api/maint/tasks/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task_id: tid }) });
+  loadMaint();
+}
+
+function renderChecklist(ck) {
+  $("ck-date").textContent = ck.date;
+  $("checklist").innerHTML = ck.items.map(it => {
+    const checked = !!it.checked;
+    return `<div class="check-item${checked ? " done" : ""}">
+      <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleCheck('${it.id}', this.checked)">
+      <div class="ci-body">
+        <div class="ci-main"><b style="font-size:11px;color:${it.device === "VMC850" ? "#5a7ba6" : "var(--warn)"}">${esc(it.device)}</b> ${esc(it.item)}</div>
+        <div class="tip">提示：${esc(it.tip)}</div>
+        <div class="meta">
+          <button class="up-btn" onclick="uploadPhoto('${it.id}')">📷 ${checked && it.photo ? "换照片" : "传现场照片"}</button>
+          ${it.photo ? `<img src="/uploads/${esc(it.photo)}" alt="现场照片">` : ""}
+          ${checked ? `<span>✓ ${esc(it.time || "")}${it.note ? " · " + esc(it.note) : ""}</span>` : ""}
+        </div>
+      </div></div>`;
+  }).join("");
+}
+
+async function toggleCheck(itemId, checked) {
+  await fetch("/api/maint/checklist/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_id: itemId, checked }) });
+  loadMaint();
+}
+
+function uploadPhoto(itemId) {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = async () => {
+    if (!inp.files[0]) return;
+    const fd = new FormData(); fd.append("file", inp.files[0]);
+    const up = await fetch("/api/upload", { method: "POST", body: fd }).then(r => r.json());
+    if (up.ok) {
+      await fetch("/api/maint/checklist/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_id: itemId, checked: true, photo: up.file, note: "现场照片上传" }) });
+      loadMaint();
+    } else alert(up.error || "上传失败");
+  };
+  inp.click();
+}
+
+function renderHistory(records) {
+  $("maint-history").innerHTML = records.length ? records.map(r => `
+    <div class="hist-item"><div class="hi-main"><b>${esc(r.name)}</b>
+      <div class="t">${esc(r.device)}｜${esc(r.date)}｜${esc(r.executor)}<br>${esc(r.result)}</div></div>
+      <button class="del-btn" onclick="delHistory('${r.id}')">删除</button></div>`).join("")
+    : '<div class="empty">暂无保养记录</div>';
+}
+
+async function delHistory(hid) {
+  if (!confirm("确认删除该条保养记录？")) return;
+  await fetch("/api/maint/history/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: hid }) });
+  loadMaint();
+}
+
+function exportHistoryPdf() {
+  const area = $("print-area");
+  area.innerHTML = `<h2 style="margin-bottom:4px">Maint-Agent · 保养历史记录</h2>
+    <p style="font-size:12px;margin-bottom:12px">导出时间：${new Date().toLocaleString("zh-CN")}　共 ${maintHist.length} 条</p>
+    <table><thead><tr><th>日期</th><th>设备</th><th>保养项目</th><th>执行人</th><th>执行结果</th></tr></thead>
+    <tbody>${maintHist.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.device)}</td><td>${esc(r.name)}</td><td>${esc(r.executor)}</td><td>${esc(r.result)}</td></tr>`).join("")}</tbody></table>`;
+  area.style.display = "block";
+  const restore = () => { area.style.display = "none"; window.removeEventListener("afterprint", restore); };
+  window.addEventListener("afterprint", restore);
+  window.print();
+  setTimeout(restore, 500);
+}
+
+
+loadMaint();
+</script>
+</body>
+</html>
