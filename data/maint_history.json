@@ -1,0 +1,54 @@
+{
+  "records": [
+    {
+      "id": "MH-20261106",
+      "date": "2026-11-06",
+      "task": "MT-003",
+      "device": "VMC850",
+      "name": "导轨润滑油位检查",
+      "executor": "张工",
+      "result": "油位正常，无需补油",
+      "photos": []
+    },
+    {
+      "id": "MH-20261101",
+      "date": "2026-11-01",
+      "task": "MT-006",
+      "device": "VMC850",
+      "name": "冷却液浓度检测",
+      "executor": "李工",
+      "result": "浓度 6.2%，在标准范围内",
+      "photos": []
+    },
+    {
+      "id": "MH-20261018",
+      "date": "2026-10-18",
+      "task": "MT-001",
+      "device": "VMC850",
+      "name": "主轴润滑脂补充",
+      "executor": "张工",
+      "result": "补充润滑脂 40g，运转正常",
+      "photos": []
+    },
+    {
+      "id": "MH-20261005",
+      "date": "2026-10-05",
+      "task": "MT-004",
+      "device": "VMC650",
+      "name": "主轴润滑",
+      "executor": "王工",
+      "result": "润滑单元压力正常",
+      "photos": []
+    },
+    {
+      "id": "MH-20260920",
+      "date": "2026-09-20",
+      "task": "MT-005",
+      "device": "VMC650",
+      "name": "气压管路查漏",
+      "executor": "王工",
+      "result": "发现快插接头轻微渗漏已更换",
+      "photos": []
+    }
+  ]
+}

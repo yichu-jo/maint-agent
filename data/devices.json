@@ -1,0 +1,11 @@
+{
+  "备注": "设备台账为演示用仿真数据，status 决定仪表盘状态分布",
+  "devices": [
+    { "id": "VMC850-01", "model": "VMC850", "status": "在线", "work_hours": 12480 },
+    { "id": "VMC850-02", "model": "VMC850", "status": "在线", "work_hours": 9310 },
+    { "id": "VMC850-03", "model": "VMC850", "status": "故障", "issue": "X03 伺服过载，维修中", "work_hours": 15620 },
+    { "id": "VMC650-01", "model": "VMC650", "status": "预警", "issue": "主轴温度偏高，建议点检", "work_hours": 11025 },
+    { "id": "VMC650-02", "model": "VMC650", "status": "在线", "work_hours": 6840 },
+    { "id": "VMC650-03", "model": "VMC650", "status": "离线", "issue": "计划停机检修", "work_hours": 15200 }
+  ]
+}

@@ -4,12 +4,14 @@
 启动：python webapp.py  （浏览器打开 http://127.0.0.1:7860）
 说明：单用户演示模式，会话状态保存在服务端进程内。
 """
+import csv
+import io
 import json
 import os
 import re
 import secrets
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
@@ -294,6 +296,523 @@ def review_approve():
         return jsonify({"message": approve(rid)})
     except Exception as e:  # noqa: BLE001
         return jsonify({"error": f"审核并入失败：{e}"}), 500
+
+
+# ============================================================
+# 数据仪表盘
+# ============================================================
+
+UPLOAD_DIR = STATE_DIR / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+# 点检清单模板（线上点检，支持勾选与现场照片上传）
+CHECKLIST_ITEMS = [
+    {"id": "CK1", "device": "VMC850", "item": "导轨润滑油位在标线以上", "tip": "油位低于标线需补注 46 号导轨油"},
+    {"id": "CK2", "device": "VMC850", "item": "气源压力 0.5~0.6MPa", "tip": "低于 0.45MPa 先查漏再排查气阀"},
+    {"id": "CK3", "device": "VMC850", "item": "主轴运转无异响、外壳无异常发热", "tip": "烫手立即降速停机检查"},
+    {"id": "CK4", "device": "VMC850", "item": "电柜风扇运转正常、滤网无堵塞", "tip": "滤网发黑按需更换滤芯"},
+    {"id": "CK5", "device": "VMC650", "item": "切削液浓度 5%~8%", "tip": "用浓度计测量，不足时补加原液"},
+    {"id": "CK6", "device": "VMC650", "item": "排屑器运行顺畅、无卡滞", "tip": "卡滞时先停机断电再清理"},
+]
+
+
+def _read_json(path: Path, default):
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - 数据文件损坏按空处理，不阻塞页面
+        return default
+
+
+def _write_json(path: Path, obj):
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _maint_due(task: dict) -> str:
+    last = task.get("last_done") or task.get("created", "2026-01-01")
+    d = datetime.strptime(last, "%Y-%m-%d") + timedelta(days=task.get("cycle_days", 30))
+    return d.strftime("%Y-%m-%d")
+
+
+@app.get("/api/dashboard")
+def dashboard():
+    """总览首页一次性数据：设备状态、指标、故障TOP、紧急告警、待办保养。"""
+    kg = get_agent().kg
+    devices = _read_json(STATE_DIR / "devices.json", {"devices": []})["devices"]
+    repairs = _read_json(DATA_DIR / "repair_log.json", {"records": []})["records"]
+    orders = [json.loads(p.read_text(encoding="utf-8"))
+              for p in sorted(WORKORDER_DIR.glob("WO-*.json"), reverse=True)]
+    tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    month = today[:7]
+    status_count = {"在线": 0, "离线": 0, "预警": 0, "故障": 0}
+    for d in devices:
+        status_count[d.get("status", "在线")] = status_count.get(d.get("status", "在线"), 0) + 1
+
+    today_faults = [r for r in repairs if r.get("date") == today]
+    wo_today = [o for o in orders if (o.get("创建时间") or "")[:10] == today]
+    month_downtime = sum(r.get("downtime_minutes", 0) for r in repairs if r.get("date", "").startswith(month))
+
+    cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+    recent = [r for r in repairs if r.get("date", "") >= cutoff]
+    mttr = round(sum(r.get("downtime_minutes", 0) for r in recent) / len(recent)) if recent else 0
+    # MTBF 仿真口径：每台设备按 16h/天运转，近 30 天总运转时长 / 故障次数
+    faults_30d = len(recent) or 1
+    mtbf = round(16 * max(len(devices), 1) * 30 / faults_30d)
+
+    # 故障 TOP 排行：按图谱故障名归并统计（近 90 天）
+    cutoff90 = (datetime.now() - timedelta(days=90)).strftime("%Y-%m-%d")
+    top: dict[str, int] = {}
+    for r in repairs:
+        if r.get("date", "") < cutoff90:
+            continue
+        f = kg.match_fault(r.get("fault", ""))
+        key = f["name"] if f else (r.get("fault", "") or "其他")[:12]
+        top[key] = top.get(key, 0) + 1
+    top_list = [{"name": k, "count": v} for k, v in sorted(top.items(), key=lambda x: -x[1])[:5]]
+
+    urgent_orders = [o for o in orders if o.get("优先级") == "高" and o.get("状态") == "待处理"]
+    urgent_faults = [{"id": fid, **f} for fid, f in kg.faults.items() if f.get("severity") == "高"]
+
+    # 待办维保：7 天内到期或已逾期
+    pending_maint = []
+    for t in tasks:
+        due = _maint_due(t)
+        if due <= (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d"):
+            pending_maint.append({**t, "next_due": due,
+                                  "overdue": due < today})
+
+    return jsonify({
+        "devices": {"total": len(devices), "status": status_count, "list": devices},
+        "metrics": {
+            "today_faults": len(today_faults) + len(wo_today),
+            "month_downtime_h": round(month_downtime / 60, 1),
+            "mttr_min": mttr,
+            "mtbf_h": mtbf,
+        },
+        "fault_top": top_list,
+        "urgent_orders": urgent_orders,
+        "urgent_faults": urgent_faults,
+        "pending_maint": pending_maint,
+    })
+
+
+# ============================================================
+# 预防性保养 & 点检
+# ============================================================
+
+@app.get("/api/maint/tasks")
+def maint_tasks():
+    tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
+    today = datetime.now().strftime("%Y-%m-%d")
+    out = [{**t, "next_due": _maint_due(t), "overdue": _maint_due(t) < today} for t in tasks]
+    return jsonify(out)
+
+
+@app.post("/api/maint/tasks")
+def maint_task_add():
+    data = request.get_json(force=True)
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "请填写保养项目名称"}), 400
+    tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
+    tid = f"MT-{len(tasks) + 1:03d}"
+    task = {
+        "id": tid, "device": (data.get("device") or "VMC850").strip(),
+        "name": name, "cycle_days": int(data.get("cycle_days") or 30),
+        "last_done": (data.get("last_done") or datetime.now().strftime("%Y-%m-%d")),
+        "owner": (data.get("owner") or "未指定").strip(),
+        "note": (data.get("note") or "").strip(),
+    }
+    tasks.append(task)
+    _write_json(STATE_DIR / "maint_tasks.json", {"tasks": tasks})
+    return jsonify({"ok": True, "task": {**task, "next_due": _maint_due(task)}})
+
+
+@app.post("/api/maint/tasks/done")
+def maint_task_done():
+    """完成一次保养：写入历史记录并按周期顺推下次到期日。"""
+    data = request.get_json(force=True)
+    tid = (data.get("task_id") or "").strip()
+    tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
+    task = next((t for t in tasks if t["id"] == tid), None)
+    if not task:
+        return jsonify({"error": f"未找到保养任务 {tid}"}), 404
+    today = datetime.now().strftime("%Y-%m-%d")
+    task["last_done"] = today
+    _write_json(STATE_DIR / "maint_tasks.json", {"tasks": tasks})
+
+    history = _read_json(STATE_DIR / "maint_history.json", {"records": []})["records"]
+    hid = f"MH-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    history.insert(0, {
+        "id": hid, "date": today, "task": tid, "device": task["device"],
+        "name": task["name"], "executor": task.get("owner", ""),
+        "result": (data.get("note") or "按周期完成保养").strip(), "photos": [],
+    })
+    _write_json(STATE_DIR / "maint_history.json", {"records": history})
+    return jsonify({"ok": True, "next_due": _maint_due(task)})
+
+
+@app.post("/api/maint/tasks/delete")
+def maint_task_delete():
+    data = request.get_json(force=True)
+    tid = (data.get("task_id") or "").strip()
+    tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
+    kept = [t for t in tasks if t["id"] != tid]
+    if len(kept) == len(tasks):
+        return jsonify({"error": f"未找到任务 {tid}"}), 404
+    _write_json(STATE_DIR / "maint_tasks.json", {"tasks": kept})
+    return jsonify({"ok": True})
+
+
+@app.get("/api/maint/history")
+def maint_history():
+    return jsonify(_read_json(STATE_DIR / "maint_history.json", {"records": []})["records"])
+
+
+@app.post("/api/maint/history/delete")
+def maint_history_delete():
+    data = request.get_json(force=True)
+    hid = (data.get("id") or "").strip()
+    records = _read_json(STATE_DIR / "maint_history.json", {"records": []})["records"]
+    kept = [r for r in records if r["id"] != hid]
+    if len(kept) == len(records):
+        return jsonify({"error": f"未找到记录 {hid}"}), 404
+    _write_json(STATE_DIR / "maint_history.json", {"records": kept})
+    return jsonify({"ok": True})
+
+
+@app.get("/api/maint/checklist")
+def maint_checklist():
+    """今日点检清单：模板 + 当日勾选状态（含照片）。"""
+    day = datetime.now().strftime("%Y-%m-%d")
+    recs = _read_json(STATE_DIR / "checklist_records.json", {})
+    today_state = recs.get(day, {})
+    out = [{**it, **today_state.get(it["id"], {})} for it in CHECKLIST_ITEMS]
+    return jsonify({"date": day, "items": out})
+
+
+@app.post("/api/maint/checklist/toggle")
+def maint_checklist_toggle():
+    data = request.get_json(force=True)
+    item_id = (data.get("item_id") or "").strip()
+    if item_id not in {it["id"] for it in CHECKLIST_ITEMS}:
+        return jsonify({"error": f"未知点检项 {item_id}"}), 400
+    day = datetime.now().strftime("%Y-%m-%d")
+    recs = _read_json(STATE_DIR / "checklist_records.json", {})
+    state = recs.setdefault(day, {})
+    state[item_id] = {
+        "checked": bool(data.get("checked")),
+        "photo": (data.get("photo") or "").strip(),
+        "note": (data.get("note") or "").strip(),
+        "time": datetime.now().strftime("%H:%M"),
+    }
+    _write_json(STATE_DIR / "checklist_records.json", recs)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/upload")
+def upload():
+    """通用文件上传（现场照片 / 图纸文档），存 data/uploads。"""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "未收到文件"}), 400
+    ext = Path(f.filename).suffix.lower()[:8] or ".bin"
+    name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}{ext}"
+    f.save(UPLOAD_DIR / name)
+    return jsonify({"ok": True, "file": name, "url": f"/uploads/{name}"})
+
+
+@app.get("/uploads/<path:name>")
+def uploaded_file(name):
+    return send_from_directory(UPLOAD_DIR, name)
+
+
+# ============================================================
+# 知识图谱后台管理（增删改 / 文档 / Excel 导入 / 版本）
+# ============================================================
+
+def _kg_log(action: str) -> str:
+    """写回图谱（版本号自动 +0.1）并记录版本日志。"""
+    kg = get_agent().kg
+    kg.save()
+    ver = kg.data["meta"]["version"]
+    log = _read_json(STATE_DIR / "kg_versions.json", [])
+    log.insert(0, {"version": ver, "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "action": action})
+    _write_json(STATE_DIR / "kg_versions.json", log[:50])
+    return ver
+
+
+def _split_codes(text: str) -> list[str]:
+    return [w.strip() for w in re.split(r"[,，、/;；\s]+", text or "") if w.strip()]
+
+
+@app.post("/api/kg/fault/save")
+def kg_fault_save():
+    data = request.get_json(force=True)
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "故障名称不能为空"}), 400
+    kg = get_agent().kg
+    fid = (data.get("id") or "").strip()
+    fields = {
+        "name": name,
+        "device": (data.get("device") or "VMC850").strip(),
+        "alarm_codes": _split_codes(data.get("alarm_codes") or ""),
+        "phenomenon": (data.get("phenomenon") or "").strip(),
+        "severity": (data.get("severity") or "中").strip(),
+        "risk_note": (data.get("risk_note") or "").strip(),
+    }
+    tags = _split_codes(data.get("tags") or "")
+    if tags:
+        fields["tags"] = tags
+    if fid and fid in kg.faults:
+        kg.faults[fid].update(fields)
+        action = f"更新故障节点 {name}"
+    else:
+        fid = f"F_CUSTOM_{len([k for k in kg.faults if k.startswith('F_CUSTOM')]) + 1:03d}"
+        fields["causes"] = []
+        kg.faults[fid] = fields
+        action = f"新增故障节点 {name}"
+    ver = _kg_log(action)
+    return jsonify({"ok": True, "id": fid, "version": ver})
+
+
+@app.post("/api/kg/fault/delete")
+def kg_fault_delete():
+    data = request.get_json(force=True)
+    fid = (data.get("id") or "").strip()
+    kg = get_agent().kg
+    if fid not in kg.faults:
+        return jsonify({"error": f"未找到故障 {fid}"}), 404
+    name = kg.faults[fid]["name"]
+    del kg.faults[fid]
+    # 清理不再被任何故障引用的诱因，避免孤儿节点
+    used = {cid for f in kg.faults.values() for cid in f["causes"]}
+    for cid in [c for c in kg.causes if c not in used]:
+        del kg.causes[cid]
+    ver = _kg_log(f"删除故障节点 {name}")
+    return jsonify({"ok": True, "version": ver})
+
+
+@app.post("/api/kg/cause/save")
+def kg_cause_save():
+    data = request.get_json(force=True)
+    fault_id = (data.get("fault_id") or "").strip()
+    name = (data.get("name") or "").strip()
+    kg = get_agent().kg
+    if fault_id not in kg.faults:
+        return jsonify({"error": f"未找到故障 {fault_id}"}), 404
+    if not name:
+        return jsonify({"error": "诱因名称不能为空"}), 400
+    steps = [ln.strip() for ln in (data.get("check_steps") or "").splitlines() if ln.strip()]
+    parts = [p.strip() for p in (data.get("parts") or []) if p.strip() and p.strip() in kg.parts]
+    cid = (data.get("id") or "").strip()
+    fields = {
+        "name": name,
+        "cost": (data.get("cost") or "中").strip(),
+        "risk": (data.get("risk") or "中").strip(),
+        "prob": min(max(float(data.get("prob") or 0.1), 0.0), 1.0),
+        "check_steps": steps,
+        "parts": parts,
+    }
+    if cid and cid in kg.causes:
+        kg.causes[cid].update(fields)
+        action = f"更新诱因节点 {name}"
+    else:
+        cid = kg.add_cause(fault_id, name, steps, fields["cost"], fields["risk"], fields["prob"], parts)
+        action = f"新增诱因节点 {name}"
+    ver = _kg_log(action)
+    return jsonify({"ok": True, "id": cid, "version": ver})
+
+
+@app.post("/api/kg/cause/delete")
+def kg_cause_delete():
+    data = request.get_json(force=True)
+    cid = (data.get("id") or "").strip()
+    kg = get_agent().kg
+    if cid not in kg.causes:
+        return jsonify({"error": f"未找到诱因 {cid}"}), 404
+    name = kg.causes[cid]["name"]
+    for f in kg.faults.values():
+        if cid in f["causes"]:
+            f["causes"].remove(cid)
+    del kg.causes[cid]
+    ver = _kg_log(f"删除诱因节点 {name}")
+    return jsonify({"ok": True, "version": ver})
+
+
+@app.post("/api/kg/part/save")
+def kg_part_save():
+    data = request.get_json(force=True)
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "备件名称不能为空"}), 400
+    kg = get_agent().kg
+    pid = (data.get("id") or "").strip()
+    fields = {
+        "name": name,
+        "model": (data.get("model") or "以实物铭牌为准").strip(),
+        "price_note": (data.get("price_note") or "").strip(),
+        "stock": int(data.get("stock") or 0),
+    }
+    if pid and pid in kg.parts:
+        kg.parts[pid].update(fields)
+        action = f"更新备件节点 {name}"
+    else:
+        pid = f"P_CUSTOM_{len([k for k in kg.parts if k.startswith('P_CUSTOM')]) + 1:03d}"
+        kg.parts[pid] = fields
+        action = f"新增备件节点 {name}"
+    ver = _kg_log(action)
+    return jsonify({"ok": True, "id": pid, "version": ver})
+
+
+@app.post("/api/kg/part/delete")
+def kg_part_delete():
+    data = request.get_json(force=True)
+    pid = (data.get("id") or "").strip()
+    kg = get_agent().kg
+    if pid not in kg.parts:
+        return jsonify({"error": f"未找到备件 {pid}"}), 404
+    name = kg.parts[pid]["name"]
+    del kg.parts[pid]
+    for c in kg.causes.values():
+        if pid in c.get("parts", []):
+            c["parts"].remove(pid)
+    ver = _kg_log(f"删除备件节点 {name}")
+    return jsonify({"ok": True, "version": ver})
+
+
+@app.get("/api/kg/versions")
+def kg_versions():
+    return jsonify(_read_json(STATE_DIR / "kg_versions.json", []))
+
+
+@app.get("/api/kg/docs")
+def kg_docs():
+    return jsonify(_read_json(STATE_DIR / "kg_docs.json", {"docs": []})["docs"])
+
+
+@app.post("/api/kg/docs/upload")
+def kg_docs_upload():
+    """上传故障相关图纸 / 维修文档并登记关联故障节点。"""
+    f = request.files.get("file")
+    fault_id = (request.form.get("fault_id") or "").strip()
+    kg = get_agent().kg
+    if not f or not f.filename:
+        return jsonify({"error": "未收到文件"}), 400
+    if fault_id not in kg.faults:
+        return jsonify({"error": "请先选择关联故障"}), 400
+    ext = Path(f.filename).suffix.lower()[:8]
+    name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}{ext}"
+    f.save(UPLOAD_DIR / name)
+    docs = _read_json(STATE_DIR / "kg_docs.json", {"docs": []})["docs"]
+    doc = {
+        "id": f"D-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        "fault_id": fault_id, "fault_name": kg.faults[fault_id]["name"],
+        "name": f.filename, "file": name,
+        "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }
+    docs.insert(0, doc)
+    _write_json(STATE_DIR / "kg_docs.json", {"docs": docs})
+    return jsonify({"ok": True, "doc": doc, "url": f"/uploads/{name}"})
+
+
+@app.post("/api/kg/docs/delete")
+def kg_docs_delete():
+    data = request.get_json(force=True)
+    did = (data.get("id") or "").strip()
+    docs = _read_json(STATE_DIR / "kg_docs.json", {"docs": []})["docs"]
+    doc = next((d for d in docs if d["id"] == did), None)
+    if not doc:
+        return jsonify({"error": f"未找到文档 {did}"}), 404
+    try:
+        (UPLOAD_DIR / doc["file"]).unlink()
+    except OSError:
+        pass
+    _write_json(STATE_DIR / "kg_docs.json", {"docs": [d for d in docs if d["id"] != did]})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/kg/import")
+def kg_import():
+    """Excel/CSV 批量导入故障案例。
+
+    列：设备 故障名称 报警码 故障现象 严重度 诱因 排查步骤(|分隔) 成本 风险 先验概率 备件(|分隔) 标签
+    同一(设备,故障名称)合并为一个故障节点；同名诱因去重；备件按名称匹配或新建。
+    """
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "未收到文件"}), 400
+    rows: list[dict] = []
+    if f.filename.lower().endswith(".csv"):
+        text = f.read().decode("utf-8-sig", errors="replace")
+        rows = list(csv.DictReader(io.StringIO(text)))
+    else:
+        try:
+            import openpyxl  # noqa: PLC0415 - 按需加载
+        except ImportError:
+            return jsonify({"error": "服务端缺少 openpyxl，无法解析 xlsx"}), 500
+        wb = openpyxl.load_workbook(io.BytesIO(f.read()), read_only=True)
+        ws = wb.active
+        it = ws.iter_rows(values_only=True)
+        header = [str(c or "").strip() for c in next(it, [])]
+        rows = [dict(zip(header, r)) for r in it if any(c is not None for c in r)]
+    if not rows:
+        return jsonify({"error": "文件中没有数据行"}), 400
+
+    kg = get_agent().kg
+    added_f, added_c, skipped = 0, 0, 0
+    for row in rows:
+        get = lambda k: str(row.get(k) or "").strip()  # noqa: E731
+        fault_name, cause_name = get("故障名称"), get("诱因")
+        if not fault_name:
+            skipped += 1
+            continue
+        device = get("设备") or "VMC850"
+        fid = next((k for k, v in kg.faults.items()
+                    if v["name"] == fault_name and v.get("device") == device), None)
+        if not fid:
+            fid = f"F_CUSTOM_{len([k for k in kg.faults if k.startswith('F_CUSTOM')]) + 1:03d}"
+            fault = {
+                "name": fault_name, "device": device,
+                "alarm_codes": _split_codes(get("报警码")),
+                "phenomenon": get("故障现象"), "severity": get("严重度") or "中",
+                "risk_note": "", "causes": [],
+            }
+            tags = _split_codes(get("标签"))
+            if tags:
+                fault["tags"] = tags
+            kg.faults[fid] = fault
+            added_f += 1
+        if not cause_name:
+            continue
+        if kg.find_cause_by_name(fid, cause_name):
+            skipped += 1
+            continue
+        steps = [s.strip() for s in get("排查步骤").split("|") if s.strip()]
+        part_ids = []
+        for pname in [s.strip() for s in get("备件").split("|") if s.strip()]:
+            pid = next((k for k, v in kg.parts.items() if v["name"] == pname), None)
+            if not pid:
+                pid = f"P_CUSTOM_{len([k for k in kg.parts if k.startswith('P_CUSTOM')]) + 1:03d}"
+                kg.parts[pid] = {"name": pname, "model": "以实物铭牌为准", "price_note": "", "stock": 0}
+            part_ids.append(pid)
+        try:
+            prob = min(max(float(get("先验概率") or 0.1), 0.0), 1.0)
+        except ValueError:
+            prob = 0.1
+        kg.add_cause(fid, cause_name, steps, get("成本") or "中", get("风险") or "中",
+                     prob, part_ids, source=f"Excel导入 {datetime.now().strftime('%Y-%m-%d')}")
+        added_c += 1
+    if added_f or added_c:
+        ver = _kg_log(f"Excel批量导入：新增 {added_f} 个故障、{added_c} 条诱因")
+    else:
+        ver = kg.data["meta"]["version"]
+    return jsonify({"ok": True, "added_faults": added_f, "added_causes": added_c,
+                    "skipped": skipped, "version": ver})
 
 
 if __name__ == "__main__":

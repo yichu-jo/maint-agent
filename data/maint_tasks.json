@@ -1,0 +1,58 @@
+{
+  "tasks": [
+    {
+      "id": "MT-001",
+      "device": "VMC850",
+      "name": "主轴润滑脂补充",
+      "cycle_days": 30,
+      "last_done": "2026-10-18",
+      "owner": "张工",
+      "note": "使用 2 号主轴润滑脂，加注至观察窗中线"
+    },
+    {
+      "id": "MT-002",
+      "device": "VMC850",
+      "name": "电柜风扇滤芯更换",
+      "cycle_days": 90,
+      "last_done": "2026-08-15",
+      "owner": "李工",
+      "note": "更换进风滤棉，清理风道积尘"
+    },
+    {
+      "id": "MT-003",
+      "device": "VMC850",
+      "name": "导轨润滑油位检查",
+      "cycle_days": 7,
+      "last_done": "2026-11-06",
+      "owner": "张工",
+      "note": "油位低于标线需补注 46 号导轨油"
+    },
+    {
+      "id": "MT-004",
+      "device": "VMC650",
+      "name": "主轴润滑",
+      "cycle_days": 30,
+      "last_done": "2026-10-05",
+      "owner": "王工",
+      "note": "检查润滑单元压力与油位"
+    },
+    {
+      "id": "MT-005",
+      "device": "VMC650",
+      "name": "气压管路查漏",
+      "cycle_days": 60,
+      "last_done": "2026-09-20",
+      "owner": "王工",
+      "note": "肥仞水查各接头，压力保持 0.5~0.6MPa"
+    },
+    {
+      "id": "MT-006",
+      "device": "VMC850",
+      "name": "冷却液浓度检测",
+      "cycle_days": 14,
+      "last_done": "2026-11-01",
+      "owner": "李工",
+      "note": "浓度计测量，目标 5%~8%"
+    }
+  ]
+}

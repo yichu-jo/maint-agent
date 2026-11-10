@@ -21,7 +21,7 @@ header .status { margin-left: auto; font-size: 12px; color: var(--brand2); displ
 header .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--brand2); }
 header .reset-btn { margin-left: 14px; font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 header .reset-btn:hover { color: var(--brand2); border-color: var(--brand); }
-main { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
+main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
 /* 左侧对话区 */
 .chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
 .messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
@@ -77,16 +77,137 @@ main { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; 
 .del-btn { font-size: 11px; color: #f08c8c; background: none; border: 1px solid #3a2323; border-radius: 999px; padding: 2px 10px; cursor: pointer; flex-shrink: 0; }
 .del-btn:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
 .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 30px 0; }
+/* ---------- 顶部菜单 & 多页视图 ---------- */
+.topnav { display: flex; gap: 4px; margin-left: 20px; }
+.topnav button { padding: 7px 16px; background: none; border: none; color: var(--muted); font-size: 13.5px; cursor: pointer; border-radius: 8px; font-family: inherit; }
+.topnav button:hover { color: var(--text); background: var(--panel2); }
+.topnav button.active { color: var(--brand2); background: var(--panel2); font-weight: 600; }
+.view { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 30px; }
+.view.active { display: block; }
+main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
+.page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.page-head h2 { font-size: 18px; font-weight: 600; }
+.page-sub { color: var(--muted); font-size: 12.5px; }
+.panelbox { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.panelbox h3 { font-size: 14px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mini-btn { font-size: 12px; color: var(--brand2); background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; cursor: pointer; font-family: inherit; }
+.mini-btn:hover { border-color: var(--brand); }
+.mini-btn.danger { color: #f08c8c; }
+.mini-btn.danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+/* ---------- 数据仪表盘 ---------- */
+.stat-row { display: grid; gap: 12px; margin-bottom: 12px; }
+.stat-row.c5 { grid-template-columns: repeat(5, 1fr); }
+.stat-row.c4 { grid-template-columns: repeat(4, 1fr); }
+.stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.stat-card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.stat-card .num { font-size: 26px; font-weight: 700; line-height: 1; }
+.stat-card .sub { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+.stat-card.ok .num { color: var(--brand2); }
+.stat-card.warn .num { color: var(--warn); }
+.stat-card.bad .num { color: var(--danger); }
+.dash-cols { display: grid; grid-template-columns: 1fr 1.2fr 1.2fr; gap: 12px; }
+.bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; font-size: 12.5px; }
+.bar-row .bname { width: 110px; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+.bar-row .btrack { flex: 1; height: 14px; background: var(--panel2); border-radius: 999px; overflow: hidden; }
+.bar-row .bfill { height: 100%; background: linear-gradient(90deg, var(--brand), var(--brand2)); border-radius: 999px; min-width: 2px; }
+.bar-row .bcount { width: 22px; font-weight: 600; flex-shrink: 0; }
+.alert-card { background: #2a1b1b; border: 1px solid #523030; border-left: 3px solid var(--danger); border-radius: 8px; padding: 9px 12px; margin-bottom: 9px; font-size: 12.5px; }
+.alert-card b { color: #f08c8c; }
+.alert-card .kv { margin-top: 3px; }
+.pie-wrap { display: flex; align-items: center; gap: 18px; }
+.pie-legend { font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
+.pie-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.maint-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+/* ---------- 保养点检 ---------- */
+.maint-cols { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; align-items: start; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-cell { min-height: 46px; background: var(--panel2); border-radius: 6px; padding: 4px 5px; font-size: 11px; position: relative; }
+.cal-cell.dim { opacity: 0.35; }
+.cal-cell.today { outline: 1.5px solid var(--brand2); }
+.cal-cell .d { color: var(--muted); font-size: 10.5px; }
+.cal-dot { display: flex; align-items: center; gap: 3px; margin-top: 3px; overflow: hidden; }
+.cal-dot i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.cal-dot.overdue i { background: var(--danger); }
+.cal-dot.soon i { background: var(--warn); }
+.cal-dot.later i { background: var(--brand2); }
+.cal-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); margin-top: 10px; }
+.cal-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.task-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 9px; font-size: 12.5px; }
+.task-card .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.task-card .head b { font-size: 13px; }
+.check-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+.check-item:last-child { border-bottom: none; }
+.check-item input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--brand); margin-top: 2px; cursor: pointer; flex-shrink: 0; }
+.check-item .ci-body { flex: 1; min-width: 0; }
+.check-item .tip { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.check-item .meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.check-item .meta img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.check-item.done .ci-main { color: var(--muted); text-decoration: line-through; }
+.up-btn { font-size: 11px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.up-btn:hover { color: var(--brand2); border-color: var(--brand); }
+.hist-item { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.hist-item:last-child { border-bottom: none; }
+.hist-item .hi-main { flex: 1; min-width: 0; }
+.hist-item .hi-main .t { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.form-grid label { font-size: 11.5px; color: var(--muted); display: block; margin-bottom: 3px; }
+.form-grid input, .form-grid select, .form-grid textarea { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; font-family: inherit; outline: none; }
+.form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { border-color: var(--brand); }
+.form-grid .full { grid-column: 1 / -1; }
+/* ---------- 图谱管理 ---------- */
+.kg-cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: stretch; }
+.kg-graph { position: relative; padding: 0; overflow: hidden; }
+.kg-graph svg { width: 100%; height: 620px; display: block; cursor: grab; }
+.kg-legend { position: absolute; top: 12px; left: 14px; z-index: 2; display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); background: rgba(15,20,25,.75); padding: 5px 10px; border-radius: 8px; }
+.kg-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; }
+.kg-node { cursor: pointer; }
+.kg-node rect { fill: var(--panel2); stroke: var(--border); stroke-width: 1.2; rx: 8; }
+.kg-node text { fill: var(--text); font-size: 12px; pointer-events: none; }
+.kg-node:hover rect { stroke: var(--brand2); }
+.kg-node.selected rect { stroke: var(--brand2); stroke-width: 2; }
+.kg-node.t-fault rect { stroke: #b3584f; fill: #2a1d1d; }
+.kg-node.t-cause rect { stroke: #a3814a; fill: #292219; }
+.kg-node.t-part rect { stroke: var(--brand); fill: #14261e; }
+.kg-node.t-device rect { stroke: #5a7ba6; fill: #1a2330; }
+.kg-edge { stroke: #37465a; stroke-width: 1.1; }
+.kg-side { display: flex; flex-direction: column; min-height: 0; }
+.mini-tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0; }
+.mini-tabs button { flex: 1; padding: 9px 0; background: none; border: none; color: var(--muted); font-size: 12.5px; cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
+.mini-tabs button.active { color: var(--brand2); border-bottom-color: var(--brand2); }
+.kg-tab { display: none; overflow-y: auto; flex: 1; min-height: 0; padding-right: 2px; }
+.kg-tab.active { display: block; }
+.tag-x { cursor: pointer; margin-left: 4px; color: var(--danger); font-size: 10px; }
+.doc-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.doc-item:last-child { border-bottom: none; }
+.doc-item a { color: var(--brand2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver-item { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; align-items: baseline; }
+.ver-item:last-child { border-bottom: none; }
+.ver-item .vtag { color: var(--brand2); font-weight: 600; flex-shrink: 0; }
+.ver-item .vtime { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+@media print {
+  body * { visibility: hidden !important; }
+  #print-area, #print-area * { visibility: visible !important; }
+  #print-area { position: absolute; left: 0; top: 0; width: 100%; color: #111; background: #fff; padding: 24px; }
+  #print-area table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #print-area th, #print-area td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
+}
+
 </style>
 </head>
 <body>
 <header>
   <div class="logo">维</div>
   <div><h1>Maint-Agent</h1><div class="sub">面向中小型机加工场景的设备维保智能体</div></div>
+  <nav class="topnav">
+    <button class="active" data-view="view-chat" onclick="switchView(this)">对话报修</button>
+    <button data-view="view-dash" onclick="switchView(this)">数据仪表盘</button>
+    <button data-view="view-maint" onclick="switchView(this)">保养点检</button>
+    <button data-view="view-kg" onclick="switchView(this)">图谱管理</button>
+  </nav>
   <div class="status">服务运行中</div>
   <button class="reset-btn" onclick="resetChat()">重置会话</button>
 </header>
-<main>
+<main id="view-chat" class="view active">
   <section class="chat">
     <div class="messages" id="messages"></div>
     <div class="typing" id="typing">智能体正在排查中，可能需要十几秒…</div>
@@ -117,6 +238,105 @@ main { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; 
     <div class="tabbody" id="tab3"></div>
   </aside>
 </main>
+
+<!-- ========== 数据仪表盘 ========== -->
+<section class="view" id="view-dash">
+  <div class="page-head">
+    <h2>数据仪表盘</h2>
+    <span class="page-sub">设备运行总览 · 故障与维保关键指标</span>
+  </div>
+  <div class="stat-row c5" id="stat-devices"></div>
+  <div class="stat-row c4" id="stat-metrics"></div>
+  <div class="dash-cols" style="margin-top:14px">
+    <div class="panelbox"><h3>设备状态分布</h3><div id="dash-pie"></div></div>
+    <div class="panelbox"><h3>故障 TOP 排行<span class="page-sub">近 90 天</span></h3><div id="dash-top"></div></div>
+    <div class="panelbox"><h3>紧急故障告警</h3><div id="dash-urgent"></div></div>
+  </div>
+  <div class="panelbox" style="margin-top:14px"><h3>待办维保任务<span class="page-sub">7 天内到期 / 已逾期</span></h3><div id="dash-maint" class="maint-cards"></div></div>
+  <div class="panelbox" style="margin-top:14px"><h3>设备台账</h3><div id="dash-devices" class="maint-cards"></div></div>
+</section>
+
+<!-- ========== 预防性保养 & 点检 ========== -->
+<section class="view" id="view-maint">
+  <div class="page-head">
+    <h2>预防性保养 &amp; 点检</h2>
+    <span class="page-sub">保养周期日历 · 线上点检 · 历史记录可导出 PDF</span>
+  </div>
+  <div class="maint-cols">
+    <div>
+      <div class="panelbox">
+        <h3>保养周期日历<span class="page-sub" id="cal-title"></span></h3>
+        <div class="cal-grid" id="cal-head"></div>
+        <div class="cal-grid" id="cal"></div>
+        <div class="cal-legend">
+          <span><i style="background:var(--danger)"></i>已逾期</span>
+          <span><i style="background:var(--warn)"></i>3 天内到期</span>
+          <span><i style="background:var(--brand2)"></i>本月到期</span>
+        </div>
+      </div>
+      <div class="panelbox" style="margin-top:14px">
+        <h3>周期保养任务<button class="mini-btn" onclick="toggleTaskForm()">＋ 新增任务</button></h3>
+        <div id="maint-tasks"></div>
+        <div id="task-form" class="form-grid" style="display:none">
+          <div><label>保养项目 *</label><input id="tf-name" placeholder="如：主轴润滑"></div>
+          <div><label>设备</label><select id="tf-device"><option>VMC850</option><option>VMC650</option></select></div>
+          <div><label>周期（天）</label><input id="tf-cycle" type="number" value="30" min="1"></div>
+          <div><label>责任人</label><input id="tf-owner" placeholder="如：张工"></div>
+          <div class="full"><label>上次执行日</label><input id="tf-last" type="date"></div>
+          <div class="full"><label>作业要点</label><input id="tf-note" placeholder="如：加注至观察窗中线"></div>
+          <div class="full"><button class="mini-btn" onclick="addTask()">保存任务</button></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="panelbox"><h3>今日点检清单<span class="page-sub" id="ck-date"></span></h3><div id="checklist"></div></div>
+      <div class="panelbox" style="margin-top:14px">
+        <h3>保养历史记录<button class="mini-btn" onclick="exportHistoryPdf()">⬇ 导出 PDF</button></h3>
+        <div id="maint-history"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 知识图谱管理 ========== -->
+<section class="view" id="view-kg">
+  <div class="page-head">
+    <h2>知识图谱后台管理</h2>
+    <span class="page-sub" id="kg-ver"></span>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="mini-btn" onclick="editNode('fault',null)">＋ 新增故障</button>
+      <button class="mini-btn" onclick="editNode('cause',null)">＋ 新增诱因</button>
+      <button class="mini-btn" onclick="editNode('part',null)">＋ 新增备件</button>
+      <button class="mini-btn" onclick="$('kg-import-file').click()">⬆ Excel 批量导入</button>
+      <input type="file" id="kg-import-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(this)">
+    </span>
+  </div>
+  <div class="kg-cols">
+    <div class="panelbox kg-graph">
+      <div class="kg-legend">
+        <span><i style="background:#5a7ba6"></i>设备</span>
+        <span><i style="background:#b3584f"></i>故障</span>
+        <span><i style="background:#a3814a"></i>原因 / 方案</span>
+        <span><i style="background:var(--brand)"></i>备件</span>
+        <span style="color:var(--muted)">拖拽移动 · 点击编辑</span>
+      </div>
+      <svg id="kg-svg" viewBox="0 0 980 1180" preserveAspectRatio="xMidYMin meet"></svg>
+    </div>
+    <div class="panelbox kg-side">
+      <div class="mini-tabs">
+        <button class="active" onclick="switchKgTab(this,'edit')">节点编辑</button>
+        <button onclick="switchKgTab(this,'cases')">案例分类</button>
+        <button onclick="switchKgTab(this,'docs')">图纸文档</button>
+        <button onclick="switchKgTab(this,'vers')">版本记录</button>
+      </div>
+      <div class="kg-tab active" id="kgtab-edit"></div>
+      <div class="kg-tab" id="kgtab-cases"></div>
+      <div class="kg-tab" id="kgtab-docs"></div>
+      <div class="kg-tab" id="kgtab-vers"></div>
+    </div>
+  </div>
+</section>
+<div id="print-area" style="display:none"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 let history = [];
@@ -460,6 +680,622 @@ function delPending(rid) {
     body: JSON.stringify({ record_id: rid }),
   }).then(r => r.json()).then(d => { refreshPanel(); })
     .catch(() => alert("请求失败，请检查服务"));
+}
+
+// ============================================================
+// 多页视图切换
+// ============================================================
+const viewLoaders = { "view-dash": loadDashboard, "view-maint": loadMaint, "view-kg": loadKg };
+
+function switchView(btn) {
+  document.querySelectorAll(".topnav button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  const view = $(btn.dataset.view);
+  view.classList.add("active");
+  if (viewLoaders[btn.dataset.view]) viewLoaders[btn.dataset.view]();
+}
+
+function esc(s) { return escapeHtml(String(s == null ? "" : s)); }
+
+// ============================================================
+// 数据仪表盘
+// ============================================================
+const STATUS_COLOR = { "在线": "var(--brand2)", "离线": "#6b7684", "预警": "var(--warn)", "故障": "var(--danger)" };
+
+async function loadDashboard() {
+  try {
+    const d = await fetch("/api/dashboard").then(r => r.json());
+    const s = d.devices.status;
+    $("stat-devices").innerHTML = `
+      <div class="stat-card"><div class="label">设备总数</div><div class="num">${d.devices.total}</div><div class="sub">在册加工中心</div></div>
+      <div class="stat-card ok"><div class="label">在线</div><div class="num">${s["在线"] || 0}</div><div class="sub">正常运行</div></div>
+      <div class="stat-card"><div class="label">离线</div><div class="num">${s["离线"] || 0}</div><div class="sub">计划停机 / 未联网</div></div>
+      <div class="stat-card warn"><div class="label">预警设备</div><div class="num">${s["预警"] || 0}</div><div class="sub">需尽快点检</div></div>
+      <div class="stat-card bad"><div class="label">故障设备</div><div class="num">${s["故障"] || 0}</div><div class="sub">维修中</div></div>`;
+    const m = d.metrics;
+    $("stat-metrics").innerHTML = `
+      <div class="stat-card bad"><div class="label">今日故障数量</div><div class="num">${m.today_faults}</div><div class="sub">维修台账 + 工单</div></div>
+      <div class="stat-card warn"><div class="label">本月停机时长</div><div class="num">${m.month_downtime_h}<small style="font-size:13px"> h</small></div><div class="sub">故障停机累计</div></div>
+      <div class="stat-card"><div class="label">MTTR 平均修复时间</div><div class="num">${m.mttr_min}<small style="font-size:13px"> min</small></div><div class="sub">近 30 天均值</div></div>
+      <div class="stat-card ok"><div class="label">MTBF 平均无故障时间</div><div class="num">${m.mtbf_h}<small style="font-size:13px"> h</small></div><div class="sub">近 30 天仿真口径</div></div>`;
+    renderPie(s, d.devices.total);
+    renderTop(d.fault_top);
+    renderUrgent(d);
+    renderDashMaint(d.pending_maint);
+    renderDashDevices(d.devices.list);
+  } catch (e) { /* 仪表盘加载失败不阻塞 */ }
+}
+
+function renderPie(status, total) {
+  const order = ["在线", "预警", "故障", "离线"];
+  let angle = -90, segs = "";
+  const cx = 70, cy = 70, r = 54, ir = 34;
+  order.forEach(k => {
+    const v = status[k] || 0;
+    if (!v || !total) return;
+    const a0 = angle * Math.PI / 180, a1 = (angle + v / total * 360) * Math.PI / 180;
+    const large = v / total > 0.5 ? 1 : 0;
+    const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
+    const x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+    const xi1 = cx + ir * Math.cos(a1), yi1 = cy + ir * Math.sin(a1);
+    const xi0 = cx + ir * Math.cos(a0), yi0 = cy + ir * Math.sin(a0);
+    segs += `<path d="M${x0} ${y0} A${r} ${r} 0 ${large} 1 ${x1} ${y1} L${xi1} ${yi1} A${ir} ${ir} 0 ${large} 0 ${xi0} ${yi0} Z" fill="${STATUS_COLOR[k]}" opacity="0.88"/>`;
+    angle += v / total * 360;
+  });
+  $("dash-pie").innerHTML = `<div class="pie-wrap">
+    <svg width="140" height="140" viewBox="0 0 140 140">${segs}
+      <text x="70" y="66" text-anchor="middle" fill="var(--text)" font-size="22" font-weight="700">${total}</text>
+      <text x="70" y="84" text-anchor="middle" fill="var(--muted)" font-size="10">台设备</text></svg>
+    <div class="pie-legend">${order.map(k => `<span><i style="background:${STATUS_COLOR[k]}"></i>${k} · ${status[k] || 0} 台</span>`).join("")}</div>
+  </div>`;
+}
+
+function renderTop(top) {
+  const max = Math.max(...top.map(t => t.count), 1);
+  $("dash-top").innerHTML = top.length ? top.map((t, i) => `
+    <div class="bar-row"><span class="bname">${i + 1}. ${esc(t.name)}</span>
+      <div class="btrack"><div class="bfill" style="width:${Math.round(t.count / max * 100)}%"></div></div>
+      <span class="bcount">${t.count}</span></div>`).join("")
+    : '<div class="empty">暂无故障记录</div>';
+}
+
+function renderUrgent(d) {
+  let html = "";
+  d.urgent_orders.forEach(o => {
+    html += `<div class="alert-card"><b>🔴 高优工单 ${esc(o["工单号"])}</b>
+      <div class="kv">${esc(o["设备"])}｜${esc(o["故障描述"])}<br>初判：${esc(o["初步判断原因"])}</div></div>`;
+  });
+  d.urgent_faults.forEach(f => {
+    html += `<div class="alert-card" style="opacity:.85"><b>⚠ 高严重度故障：${esc(f.name)}</b>
+      <div class="kv">${esc(f.device)}｜报警码 ${esc((f.alarm_codes || []).join("/"))}<br>${esc(f.risk_note || "")}</div></div>`;
+  });
+  $("dash-urgent").innerHTML = html || '<div class="empty">当前无紧急故障</div>';
+}
+
+function renderDashMaint(list) {
+  $("dash-maint").innerHTML = list.length ? list.map(t => `
+    <div class="task-card"><div class="head"><b>${esc(t.name)}</b>
+      <span class="pill ${t.overdue ? "zero" : "mid"}">${t.overdue ? "已逾期" : "即将到期"}</span></div>
+      <div class="kv">${esc(t.device)}｜周期 ${t.cycle_days} 天｜到期 ${esc(t.next_due)}<br>责任人：${esc(t.owner)}</div></div>`).join("")
+    : '<div class="empty">7 天内无到期保养任务</div>';
+}
+
+function renderDashDevices(list) {
+  $("dash-devices").innerHTML = list.map(d => `
+    <div class="task-card"><div class="head"><b>${esc(d.id)}</b>
+      <span class="pill" style="background:${STATUS_COLOR[d.status]}22;color:${STATUS_COLOR[d.status]}">${esc(d.status)}</span></div>
+      <div class="kv">${esc(d.model)}｜累计运转 ${d.work_hours || "-"} h${d.issue ? "<br>" + esc(d.issue) : ""}</div></div>`).join("");
+}
+
+// ============================================================
+// 预防性保养 & 点检
+// ============================================================
+let maintTasks = [], maintHist = [];
+
+async function loadMaint() {
+  try {
+    const [tasks, hist, ck] = await Promise.all([
+      fetch("/api/maint/tasks").then(r => r.json()),
+      fetch("/api/maint/history").then(r => r.json()),
+      fetch("/api/maint/checklist").then(r => r.json()),
+    ]);
+    maintTasks = tasks; maintHist = hist;
+    renderCalendar(tasks);
+    renderTasks(tasks);
+    renderChecklist(ck);
+    renderHistory(hist);
+  } catch (e) { /* 忽略 */ }
+}
+
+function toggleTaskForm() {
+  const f = $("task-form");
+  f.style.display = f.style.display === "none" ? "grid" : "none";
+  $("tf-last").value = new Date().toISOString().slice(0, 10);
+}
+
+async function addTask() {
+  const body = {
+    name: $("tf-name").value, device: $("tf-device").value,
+    cycle_days: +$("tf-cycle").value || 30, owner: $("tf-owner").value,
+    last_done: $("tf-last").value, note: $("tf-note").value,
+  };
+  if (!body.name.trim()) { alert("请填写保养项目名称"); return; }
+  await fetch("/api/maint/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  loadMaint();
+}
+
+function renderCalendar(tasks) {
+  const now = new Date();
+  const y = now.getFullYear(), mo = now.getMonth();
+  $("cal-title").textContent = `${y} 年 ${mo + 1} 月`;
+  const start = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  $("cal-head").innerHTML = ["日", "一", "二", "三", "四", "五", "六"].map(w => `<div style="text-align:center;color:var(--muted);font-size:11px;padding:2px 0">${w}</div>`).join("");
+  // 把每个任务按周期铺到本月内的到期日
+  const marks = {};  // date -> [{name, overdue}]
+  tasks.forEach(t => {
+    let due = t.next_due;
+    for (let i = 0; i < 40 && due; i++) {
+      const [yy, mm] = due.split("-").map(Number);
+      if (yy > y || (yy === y && mm > mo + 1)) break;
+      if (yy === y && mm === mo + 1) {
+        (marks[due] = marks[due] || []).push({ name: t.name, overdue: t.overdue && due === t.next_due });
+      }
+      const d = new Date(due); d.setDate(d.getDate() + t.cycle_days);
+      due = d.toISOString().slice(0, 10);
+    }
+  });
+  let cells = "";
+  for (let i = 0; i < start; i++) cells += '<div class="cal-cell dim"></div>';
+  for (let day = 1; day <= days; day++) {
+    const ds = `${y}-${String(mo + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const list = marks[ds] || [];
+    const dots = list.slice(0, 2).map(m => {
+      const cls = m.overdue ? "overdue" : (ds <= addDays(todayStr, 3) ? "soon" : "later");
+      return `<span class="cal-dot ${cls}"><i></i>${esc(m.name.slice(0, 5))}</span>`;
+    }).join("");
+    cells += `<div class="cal-cell${ds === todayStr ? " today" : ""}"><span class="d">${day}</span>${dots}</div>`;
+  }
+  $("cal").innerHTML = cells;
+}
+
+function addDays(dateStr, n) {
+  const d = new Date(dateStr); d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function renderTasks(tasks) {
+  const today = new Date().toISOString().slice(0, 10);
+  $("maint-tasks").innerHTML = tasks.map(t => {
+    const pill = t.overdue ? '<span class="pill zero">已逾期</span>'
+      : (t.next_due <= addDays(today, 3) ? '<span class="pill mid">即将到期</span>' : '<span class="pill ok">正常</span>');
+    return `<div class="task-card"><div class="head"><b>${esc(t.name)}</b><span style="display:flex;gap:6px;align-items:center">${pill}
+        <button class="del-btn" onclick="delTask('${t.id}')">删除</button></span></div>
+      <div class="kv">${esc(t.device)}｜周期 ${t.cycle_days} 天｜上次 ${esc(t.last_done)}｜下次 ${esc(t.next_due)}｜${esc(t.owner)}${t.note ? "<br>要点：" + esc(t.note) : ""}</div>
+      <div style="margin-top:8px"><button class="mini-btn" onclick="doneTask('${t.id}')">✓ 完成本次保养</button></div></div>`;
+  }).join("");
+}
+
+async function doneTask(tid) {
+  const note = prompt("填写本次保养执行情况（可留空）：") ?? null;
+  if (note === null) return;
+  await fetch("/api/maint/tasks/done", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task_id: tid, note }) });
+  loadMaint();
+}
+
+async function delTask(tid) {
+  if (!confirm(`确认删除保养任务 ${tid}？`)) return;
+  await fetch("/api/maint/tasks/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task_id: tid }) });
+  loadMaint();
+}
+
+function renderChecklist(ck) {
+  $("ck-date").textContent = ck.date;
+  $("checklist").innerHTML = ck.items.map(it => {
+    const checked = !!it.checked;
+    return `<div class="check-item${checked ? " done" : ""}">
+      <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleCheck('${it.id}', this.checked)">
+      <div class="ci-body">
+        <div class="ci-main"><b style="font-size:11px;color:${it.device === "VMC850" ? "#5a7ba6" : "var(--warn)"}">${esc(it.device)}</b> ${esc(it.item)}</div>
+        <div class="tip">提示：${esc(it.tip)}</div>
+        <div class="meta">
+          <button class="up-btn" onclick="uploadPhoto('${it.id}')">📷 ${checked && it.photo ? "换照片" : "传现场照片"}</button>
+          ${it.photo ? `<img src="/uploads/${esc(it.photo)}" alt="现场照片">` : ""}
+          ${checked ? `<span>✓ ${esc(it.time || "")}${it.note ? " · " + esc(it.note) : ""}</span>` : ""}
+        </div>
+      </div></div>`;
+  }).join("");
+}
+
+async function toggleCheck(itemId, checked) {
+  await fetch("/api/maint/checklist/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_id: itemId, checked }) });
+  loadMaint();
+}
+
+function uploadPhoto(itemId) {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = async () => {
+    if (!inp.files[0]) return;
+    const fd = new FormData(); fd.append("file", inp.files[0]);
+    const up = await fetch("/api/upload", { method: "POST", body: fd }).then(r => r.json());
+    if (up.ok) {
+      await fetch("/api/maint/checklist/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_id: itemId, checked: true, photo: up.file, note: "现场照片上传" }) });
+      loadMaint();
+    } else alert(up.error || "上传失败");
+  };
+  inp.click();
+}
+
+function renderHistory(records) {
+  $("maint-history").innerHTML = records.length ? records.map(r => `
+    <div class="hist-item"><div class="hi-main"><b>${esc(r.name)}</b>
+      <div class="t">${esc(r.device)}｜${esc(r.date)}｜${esc(r.executor)}<br>${esc(r.result)}</div></div>
+      <button class="del-btn" onclick="delHistory('${r.id}')">删除</button></div>`).join("")
+    : '<div class="empty">暂无保养记录</div>';
+}
+
+async function delHistory(hid) {
+  if (!confirm("确认删除该条保养记录？")) return;
+  await fetch("/api/maint/history/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: hid }) });
+  loadMaint();
+}
+
+function exportHistoryPdf() {
+  const area = $("print-area");
+  area.innerHTML = `<h2 style="margin-bottom:4px">Maint-Agent · 保养历史记录</h2>
+    <p style="font-size:12px;margin-bottom:12px">导出时间：${new Date().toLocaleString("zh-CN")}　共 ${maintHist.length} 条</p>
+    <table><thead><tr><th>日期</th><th>设备</th><th>保养项目</th><th>执行人</th><th>执行结果</th></tr></thead>
+    <tbody>${maintHist.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.device)}</td><td>${esc(r.name)}</td><td>${esc(r.executor)}</td><td>${esc(r.result)}</td></tr>`).join("")}</tbody></table>`;
+  area.style.display = "block";
+  const restore = () => { area.style.display = "none"; window.removeEventListener("afterprint", restore); };
+  window.addEventListener("afterprint", restore);
+  window.print();
+  setTimeout(restore, 500);
+}
+
+// ============================================================
+// 知识图谱后台管理
+// ============================================================
+let kgData = null, kgVersions = [], kgDocs = [];
+let kgPos = {};   // id -> {x,y,w,h}
+let kgDrag = null;
+const kgSvg = () => $("kg-svg");
+
+async function loadKg() {
+  try {
+    const [kg, vers, docs] = await Promise.all([
+      fetch("/api/kg").then(r => r.json()),
+      fetch("/api/kg/versions").then(r => r.json()),
+      fetch("/api/kg/docs").then(r => r.json()),
+    ]);
+    kgData = kg; kgVersions = vers; kgDocs = docs;
+    $("kg-ver").textContent = `图谱版本 v${kg.meta.version} · 覆盖 ${(kg.meta.devices || []).join("/")}`;
+    buildGraph();
+    renderCases();
+    renderDocs();
+    renderVersions();
+  } catch (e) { /* 忽略 */ }
+}
+
+function switchKgTab(btn, name) {
+  btn.parentElement.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  document.querySelectorAll(".kg-tab").forEach(t => t.classList.remove("active"));
+  $("kgtab-" + name).classList.add("active");
+}
+
+// ---------- 图谱可视化（SVG 拖拽） ----------
+function buildGraph() {
+  kgPos = {};
+  const nodes = [], edges = [];
+  const devices = (kgData.meta.devices || []).slice();
+  const faults = Object.entries(kgData.faults).sort((a, b) => a[1].device.localeCompare(b[1].device));
+
+  const deviceH = Math.max(devices.length, 1) * 44;
+  const causeIds = faults.flatMap(([, f]) => f.causes);
+  const partIds = [...new Set(causeIds.flatMap(cid => (kgData.causes[cid] || {}).parts || []))];
+  const deviceCnt = devices.length, faultCnt = faults.length;
+  const causeCnt = Math.max(causeIds.length, 1), partCnt = Math.max(partIds.length, 1);
+  const off = (cnt, i) => (1180 - 44) * (cnt ? i / (cnt - 1 || 1) : 0) + 20;
+
+  devices.forEach((dv, i) => {
+    const n = { id: "D:" + dv, type: "device", label: dv, x: 24, y: off(deviceCnt, i), w: 92, h: 32 };
+    nodes.push(n);
+  });
+  faults.forEach(([fid, f], i) => {
+    nodes.push({ id: fid, type: "fault", label: f.name, x: 168, y: off(faultCnt, i), w: 128, h: 34, fault: f });
+    edges.push(["D:" + f.device, fid]);
+  });
+  let ci = 0;
+  faults.forEach(([fid, f]) => {
+    f.causes.forEach(cid => {
+      const c = kgData.causes[cid];
+      if (!c) return;
+      nodes.push({ id: cid, type: "cause", label: c.name, x: 392, y: off(causeCnt, ci), w: 168, h: 30, cause: c });
+      edges.push([fid, cid]);
+      ci++;
+    });
+  });
+  partIds.forEach((pid, i) => {
+    const p = kgData.parts[pid];
+    if (!p) return;
+    nodes.push({ id: pid, type: "part", label: p.name, x: 660, y: off(partCnt, i), w: 140, h: 30, part: p });
+  });
+  causeIds.forEach(cid => {
+    const c = kgData.causes[cid];
+    (c ? c.parts : []).forEach(pid => { if (kgData.parts[pid]) edges.push([cid, pid]); });
+  });
+
+  nodes.forEach(n => { kgPos[n.id] = n; });
+
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = kgSvg();
+  svg.innerHTML = "";
+  const gEdge = document.createElementNS(NS, "g");
+  edges.forEach(([a, b]) => {
+    const ln = document.createElementNS(NS, "line");
+    ln.setAttribute("class", "kg-edge");
+    ln.dataset.from = a; ln.dataset.to = b;
+    gEdge.appendChild(ln);
+  });
+  svg.appendChild(gEdge);
+  const gNode = document.createElementNS(NS, "g");
+  nodes.forEach(n => {
+    const g = document.createElementNS(NS, "g");
+    g.setAttribute("class", `kg-node t-${n.type}`);
+    g.dataset.id = n.id;
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("width", n.w); rect.setAttribute("height", n.h); rect.setAttribute("rx", 8);
+    const text = document.createElementNS(NS, "text");
+    text.setAttribute("x", n.w / 2); text.setAttribute("y", n.h / 2 + 4);
+    text.setAttribute("text-anchor", "middle");
+    const maxChars = Math.floor((n.w - 12) / 12);
+    text.textContent = n.label.length > maxChars ? n.label.slice(0, maxChars - 1) + "…" : n.label;
+    g.appendChild(rect); g.appendChild(text);
+    g.style.transform = `translate(${n.x}px,${n.y}px)`;
+    g.addEventListener("mousedown", ev => startDrag(ev, n));
+    g.addEventListener("click", () => { if (!kgDrag) editNode(n.type, n.id); });
+    gNode.appendChild(g);
+  });
+  svg.appendChild(gNode);
+  redrawEdges();
+}
+
+function redrawEdges() {
+  kgSvg().querySelectorAll(".kg-edge").forEach(ln => {
+    const a = kgPos[ln.dataset.from], b = kgPos[ln.dataset.to];
+    if (!a || !b) return;
+    ln.setAttribute("x1", a.x + a.w); ln.setAttribute("y1", a.y + a.h / 2);
+    ln.setAttribute("x2", b.x); ln.setAttribute("y2", b.y + b.h / 2);
+  });
+}
+
+function startDrag(ev, node) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const toSvg = (cx, cy) => {
+    const p = kgSvg().createSVGPoint();
+    p.x = cx; p.y = cy;
+    return p.matrixTransform(kgSvg().getScreenCTM().inverse());
+  };
+  const cur = toSvg(ev.clientX, ev.clientY);
+  kgDrag = { node, dx: cur.x - node.x, dy: cur.y - node.y };
+  const move = e => {
+    const q = toSvg(e.clientX, e.clientY);
+    node.x = Math.max(0, q.x - kgDrag.dx);
+    node.y = Math.max(0, q.y - kgDrag.dy);
+    const g = kgSvg().querySelector(`.kg-node[data-id="${CSS.escape(node.id)}"]`);
+    if (g) g.style.transform = `translate(${node.x}px,${node.y}px)`;
+    redrawEdges();
+  };
+  const up = () => {
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    setTimeout(() => { kgDrag = null; }, 0);
+  };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+
+// ---------- 节点编辑 ----------
+function editNode(type, id) {
+  switchKgTab(document.querySelector("#view-kg .mini-tabs button"), "edit");
+  const el = $("kgtab-edit");
+  const devOpts = dv => (kgData.meta.devices || []).map(d => `<option${d === dv ? " selected" : ""}>${d}</option>`).join("");
+  const partOpts = (sel, multi) => Object.entries(kgData.parts).map(([pid, p]) =>
+    `<option value="${pid}"${multi && sel.includes(pid) ? " selected" : ""}>${esc(p.name)}</option>`).join("");
+  if (type === "fault") {
+    const f = id ? kgData.faults[id] : null;
+    if (id && !f) return;
+    el.innerHTML = `
+      <h3 style="color:var(--brand2)">${f ? "编辑故障节点" : "新增故障节点"}</h3>
+      <div class="form-grid">
+        <input type="hidden" id="ef-id" value="${f ? esc(id) : ""}">
+        <div class="full"><label>故障名称 *</label><input id="ef-name" value="${f ? esc(f.name) : ""}" placeholder="如：主轴过热"></div>
+        <div><label>设备</label><select id="ef-device">${devOpts(f ? f.device : "VMC850")}</select></div>
+        <div><label>严重度</label><select id="ef-sev">${["高", "中", "低"].map(s => `<option${f && f.severity === s ? " selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div class="full"><label>报警码（逗号/空格分隔）</label><input id="ef-alarms" value="${f ? esc(f.alarm_codes.join(",")) : ""}" placeholder="如：751, 752"></div>
+        <div class="full"><label>故障现象</label><input id="ef-phen" value="${f ? esc(f.phenomenon) : ""}"></div>
+        <div class="full"><label>风险提示</label><input id="ef-risk" value="${f ? esc(f.risk_note) : ""}"></div>
+        <div class="full"><label>标签分类（逗号分隔）</label><input id="ef-tags" value="${f ? esc((f.tags || []).join(",")) : ""}" placeholder="如：主轴, 温度类"></div>
+        <div class="full">
+          <button class="mini-btn" onclick="saveNode('fault')">保存（图谱版本 +0.1）</button>
+          ${f ? `<button class="mini-btn danger" onclick="deleteNode('fault','${esc(id)}')">删除该故障</button>` : ""}
+        </div>
+      </div>`;
+  } else if (type === "cause") {
+    const c = id ? kgData.causes[id] : null;
+    if (id && !c) return;
+    let faultId = "";
+    if (c) faultId = (Object.entries(kgData.faults).find(([, f]) => f.causes.includes(id)) || [])[0] || "";
+    const faultOpts = fid => Object.entries(kgData.faults).map(([k, f]) => `<option value="${k}"${k === fid ? " selected" : ""}>${esc(f.name)}（${f.device}）</option>`).join("");
+    el.innerHTML = `
+      <h3 style="color:var(--brand2)">${c ? "编辑诱因节点" : "新增诱因节点"}</h3>
+      <div class="form-grid">
+        <input type="hidden" id="ec-id" value="${c ? esc(id) : ""}">
+        <div class="full"><label>所属故障 *</label><select id="ec-fault">${faultOpts(faultId)}</select></div>
+        <div class="full"><label>诱因名称 *</label><input id="ec-name" value="${c ? esc(c.name) : ""}" placeholder="如：润滑泵电机烧毁"></div>
+        <div><label>排查成本</label><select id="ec-cost">${["低", "中", "高"].map(s => `<option${c && c.cost === s ? " selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div><label>风险等级</label><select id="ec-risk">${["低", "中", "高"].map(s => `<option${c && c.risk === s ? " selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div class="full"><label>先验概率（0~1）</label><input id="ec-prob" type="number" step="0.05" min="0" max="1" value="${c ? c.prob : 0.1}"></div>
+        <div class="full"><label>排查步骤（每行一步）</label><textarea id="ec-steps" rows="4">${c ? esc(c.check_steps.join("\n")) : ""}</textarea></div>
+        <div class="full"><label>涉及备件（Ctrl 多选）</label><select id="ec-parts" multiple size="4">${partOpts(c ? c.parts : [], true)}</select></div>
+        <div class="full">
+          <button class="mini-btn" onclick="saveNode('cause')">保存（图谱版本 +0.1）</button>
+          ${c ? `<button class="mini-btn danger" onclick="deleteNode('cause','${esc(id)}')">删除该诱因</button>` : ""}
+        </div>
+      </div>`;
+  } else if (type === "part") {
+    const p = id ? kgData.parts[id] : null;
+    if (id && !p) return;
+    el.innerHTML = `
+      <h3 style="color:var(--brand2)">${p ? "编辑备件节点" : "新增备件节点"}</h3>
+      <div class="form-grid">
+        <input type="hidden" id="ep-id" value="${p ? esc(id) : ""}">
+        <div class="full"><label>备件名称 *</label><input id="ep-name" value="${p ? esc(p.name) : ""}"></div>
+        <div class="full"><label>型号</label><input id="ep-model" value="${p ? esc(p.model) : ""}"></div>
+        <div><label>价格 / 说明</label><input id="ep-price" value="${p ? esc(p.price_note) : ""}"></div>
+        <div><label>库存</label><input id="ep-stock" type="number" value="${p ? p.stock : 0}"></div>
+        <div class="full">
+          <button class="mini-btn" onclick="saveNode('part')">保存（图谱版本 +0.1）</button>
+          ${p ? `<button class="mini-btn danger" onclick="deleteNode('part','${esc(id)}')">删除该备件</button>` : ""}
+        </div>
+      </div>`;
+  }
+}
+
+async function saveNode(type) {
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+  let res;
+  if (type === "fault") {
+    res = await post("/api/kg/fault/save", {
+      id: $("ef-id").value, name: $("ef-name").value, device: $("ef-device").value,
+      severity: $("ef-sev").value, alarm_codes: $("ef-alarms").value,
+      phenomenon: $("ef-phen").value, risk_note: $("ef-risk").value, tags: $("ef-tags").value,
+    });
+  } else if (type === "cause") {
+    res = await post("/api/kg/cause/save", {
+      id: $("ec-id").value, fault_id: $("ec-fault").value, name: $("ec-name").value,
+      cost: $("ec-cost").value, risk: $("ec-risk").value, prob: +$("ec-prob").value,
+      check_steps: $("ec-steps").value, parts: [...$("ec-parts").selectedOptions].map(o => o.value),
+    });
+  } else {
+    res = await post("/api/kg/part/save", {
+      id: $("ep-id").value, name: $("ep-name").value, model: $("ep-model").value,
+      price_note: $("ep-price").value, stock: +$("ep-stock").value,
+    });
+  }
+  alert(res.ok ? `已保存，图谱版本 v${res.version}` : (res.error || "保存失败"));
+  if (res.ok) { loadKg(); refreshPanel(); }
+}
+
+async function deleteNode(type, id) {
+  if (!confirm("确认删除该节点？此操作会写入版本记录。")) return;
+  const url = type === "fault" ? "/api/kg/fault/delete" : type === "cause" ? "/api/kg/cause/delete" : "/api/kg/part/delete";
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }).then(r => r.json());
+  alert(res.ok ? `已删除，图谱版本 v${res.version}` : (res.error || "删除失败"));
+  if (res.ok) { $("kgtab-edit").innerHTML = ""; loadKg(); refreshPanel(); }
+}
+
+// ---------- 案例分类 ----------
+function renderCases() {
+  const el = $("kgtab-cases");
+  const allTags = [...new Set(Object.values(kgData.faults).flatMap(f => f.tags || []))];
+  let html = `<div class="kv" style="margin-bottom:10px">标签分类：
+    ${allTags.length ? allTags.map(t => `<span class="tag" style="color:var(--brand2)">${esc(t)}</span>`).join("") : '<span class="tag">暂无标签（点击下方 ＋添加标签）</span>'}</div>`;
+  html += Object.entries(kgData.faults).map(([fid, f]) => `
+    <div class="row-card"><div class="head"><b>${esc(f.name)}</b>
+        <span style="display:flex;gap:6px;align-items:center">
+          <button class="mini-btn" onclick="editNode('fault','${fid}')">编辑</button>
+          <button class="mini-btn danger" onclick="deleteNode('fault','${fid}')">删除</button>
+        </span></div>
+      <div class="kv">${esc(f.device)}｜严重度 ${esc(f.severity)}｜诱因 ${f.causes.length} 条｜报警码 ${esc(f.alarm_codes.join("/"))}</div>
+      <div style="margin-top:5px">${(f.tags || []).map(t => `<span class="tag">${esc(t)}<span class="tag-x" onclick="removeTag('${fid}','${esc(t)}')">✕</span></span>`).join("")}
+        <span class="tag" style="cursor:pointer;color:var(--brand2)" onclick="addTag('${fid}')">＋标签</span></div>
+      <div style="margin-top:6px">${f.causes.map(cid => {
+        const c = kgData.causes[cid];
+        return c ? `<span class="tag" style="cursor:pointer;margin:2px 4px 2px 0" onclick="editNode('cause','${cid}')">${esc(c.name)} ✎</span>` : "";
+      }).join("")}
+        <span class="tag" style="cursor:pointer;color:var(--brand2)" onclick="editNode('cause')">＋诱因</span></div>
+    </div>`).join("");
+  el.innerHTML = html;
+}
+
+function faultPayload(fid) {
+  const f = kgData.faults[fid];
+  return { ...f, id: fid, tags: (f.tags || []).join(","), alarm_codes: (f.alarm_codes || []).join(",") };
+}
+
+async function addTag(fid) {
+  const t = prompt("输入标签名称（如：主轴 / 润滑类）：");
+  if (!t || !t.trim()) return;
+  const body = faultPayload(fid);
+  body.tags = [...new Set([...(kgData.faults[fid].tags || []), t.trim()])].join(",");
+  const res = await fetch("/api/kg/fault/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+  if (res.ok) loadKg(); else alert(res.error || "保存失败");
+}
+
+async function removeTag(fid, tag) {
+  const body = faultPayload(fid);
+  body.tags = (kgData.faults[fid].tags || []).filter(x => x !== tag).join(",");
+  const res = await fetch("/api/kg/fault/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+  if (res.ok) loadKg(); else alert(res.error || "保存失败");
+}
+
+// ---------- 图纸 / 维修文档 ----------
+function renderDocs() {
+  const el = $("kgtab-docs");
+  el.innerHTML = `
+    <div class="form-grid" style="margin:0 0 12px">
+      <div class="full"><label>关联故障</label><select id="doc-fault">${Object.entries(kgData.faults).map(([k, f]) => `<option value="${k}">${esc(f.name)}（${f.device}）</option>`).join("")}</select></div>
+      <div class="full"><label>上传图纸 / 维修文档</label><input type="file" id="doc-file" onchange="uploadDoc()"></div>
+    </div>
+    ${kgDocs.length ? kgDocs.map(d => `
+      <div class="doc-item"><span style="flex-shrink:0" class="tag">${esc(d.fault_name)}</span>
+        <a href="/uploads/${esc(d.file)}" target="_blank" title="${esc(d.name)}">📄 ${esc(d.name)}</a>
+        <span style="display:flex;gap:6px;align-items:center;flex-shrink:0"><span class="tag">${esc(d.time)}</span>
+        <button class="del-btn" onclick="delDoc('${d.id}')">删除</button></span></div>`).join("")
+      : '<div class="empty">暂无文档，选择故障后上传</div>'}`;
+}
+
+async function uploadDoc() {
+  const file = $("doc-file").files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file); fd.append("fault_id", $("doc-fault").value);
+  const res = await fetch("/api/kg/docs/upload", { method: "POST", body: fd }).then(r => r.json());
+  if (res.ok) { alert("文档已上传并关联故障"); loadKg(); }
+  else { alert(res.error || "上传失败"); renderDocs(); }
+}
+
+async function delDoc(did) {
+  if (!confirm("确认删除该文档？")) return;
+  await fetch("/api/kg/docs/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: did }) });
+  loadKg();
+}
+
+// ---------- Excel 批量导入 ----------
+async function importExcel(inp) {
+  const file = inp.files[0];
+  if (!file) return;
+  const fd = new FormData(); fd.append("file", file);
+  const res = await fetch("/api/kg/import", { method: "POST", body: fd }).then(r => r.json());
+  inp.value = "";
+  if (res.ok) {
+    alert(`导入完成：新增 ${res.added_faults} 个故障、${res.added_causes} 条诱因，跳过重复 ${res.skipped} 条，图谱版本 v${res.version}`);
+    loadKg(); refreshPanel();
+  } else alert(res.error || "导入失败，请确认列名：设备/故障名称/报警码/故障现象/严重度/诱因/排查步骤/成本/风险/先验概率/备件/标签");
+}
+
+// ---------- 版本记录 ----------
+function renderVersions() {
+  $("kgtab-vers").innerHTML = kgData ? `
+    <div class="kv" style="margin-bottom:10px">当前版本：<b style="color:var(--brand2)">v${kgData.meta.version}</b>　每次增删改自动 +0.1，可追溯</div>
+    ${kgVersions.length ? kgVersions.map(v => `
+      <div class="ver-item"><span class="vtag">v${esc(v.version)}</span><span>${esc(v.action)}</span><span class="vtime">${esc(v.time)}</span></div>`).join("")
+      : '<div class="empty">暂无变更记录（保存任意节点后生成）</div>'}` : "";
 }
 
 refreshPanel();
