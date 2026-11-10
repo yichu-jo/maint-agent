@@ -209,8 +209,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   
 </header>
 <section class="view active" id="view-dash">
-<section class="view" id="view-dash">
-  <div class="page-head">
+<div class="page-head">
     <h2>数据仪表盘</h2>
     <span class="page-sub">设备运行总览 · 故障与维保关键指标</span>
   </div>
@@ -223,7 +222,6 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   </div>
   <div class="panelbox" style="margin-top:14px"><h3>待办维保任务<span class="page-sub">7 天内到期 / 已逾期</span></h3><div id="dash-maint" class="maint-cards"></div></div>
   <div class="panelbox" style="margin-top:14px"><h3>设备台账</h3><div id="dash-devices" class="maint-cards"></div></div>
-</section>
 </section>
 <script>
 const $ = id => document.getElementById(id);

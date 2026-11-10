@@ -209,8 +209,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   
 </header>
 <section class="view active" id="view-maint">
-<section class="view" id="view-maint">
-  <div class="page-head">
+<div class="page-head">
     <h2>预防性保养 &amp; 点检</h2>
     <span class="page-sub">保养周期日历 · 线上点检 · 历史记录可导出 PDF</span>
   </div>
@@ -248,46 +247,6 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
       </div>
     </div>
   </div>
-</section>
-
-<!-- ========== 知识图谱管理 ========== -->
-<section class="view" id="view-kg">
-  <div class="page-head">
-    <h2>知识图谱后台管理</h2>
-    <span class="page-sub" id="kg-ver"></span>
-    <span style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="mini-btn" onclick="editNode('fault',null)">＋ 新增故障</button>
-      <button class="mini-btn" onclick="editNode('cause',null)">＋ 新增诱因</button>
-      <button class="mini-btn" onclick="editNode('part',null)">＋ 新增备件</button>
-      <button class="mini-btn" onclick="$('kg-import-file').click()">⬆ Excel 批量导入</button>
-      <input type="file" id="kg-import-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(this)">
-    </span>
-  </div>
-  <div class="kg-cols">
-    <div class="panelbox kg-graph">
-      <div class="kg-legend">
-        <span><i style="background:#5a7ba6"></i>设备</span>
-        <span><i style="background:#b3584f"></i>故障</span>
-        <span><i style="background:#a3814a"></i>原因 / 方案</span>
-        <span><i style="background:var(--brand)"></i>备件</span>
-        <span style="color:var(--muted)">拖拽移动 · 点击编辑</span>
-      </div>
-      <svg id="kg-svg" viewBox="0 0 980 1180" preserveAspectRatio="xMidYMin meet"></svg>
-    </div>
-    <div class="panelbox kg-side">
-      <div class="mini-tabs">
-        <button class="active" onclick="switchKgTab(this,'edit')">节点编辑</button>
-        <button onclick="switchKgTab(this,'cases')">案例分类</button>
-        <button onclick="switchKgTab(this,'docs')">图纸文档</button>
-        <button onclick="switchKgTab(this,'vers')">版本记录</button>
-      </div>
-      <div class="kg-tab active" id="kgtab-edit"></div>
-      <div class="kg-tab" id="kgtab-cases"></div>
-      <div class="kg-tab" id="kgtab-docs"></div>
-      <div class="kg-tab" id="kgtab-vers"></div>
-    </div>
-  </div>
-</section>
 </section>
 <script>
 const $ = id => document.getElementById(id);
