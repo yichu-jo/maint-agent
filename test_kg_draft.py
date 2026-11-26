@@ -62,6 +62,9 @@ class BuildDraftTests(unittest.TestCase):
 class QueueFlowTests(unittest.TestCase):
     def setUp(self):
         self.store = [dict(REC)]
+        p = patch.object(kg_review, "_log_version", lambda *a, **k: None)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _patch_queue(self):
         return (patch.object(kg_review, "_read_queue", side_effect=lambda: [dict(x) for x in self.store]),
@@ -173,6 +176,9 @@ class AutoMergeTests(unittest.TestCase):
 
     def setUp(self):
         self.store = [dict(REC)]
+        p = patch.object(kg_review, "_log_version", lambda *a, **k: None)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _patch_queue(self):
         return (patch.object(kg_review, "_read_queue", side_effect=lambda: [dict(x) for x in self.store]),

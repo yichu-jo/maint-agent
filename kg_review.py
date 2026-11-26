@@ -14,6 +14,7 @@ import json
 import re
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 from time import time
 
@@ -21,6 +22,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from kg.graph import FaultTree  # noqa: E402
 from tools import PENDING_REVIEW  # noqa: E402
+
+VERSIONS_FILE = PENDING_REVIEW.parent / "kg_versions.json"   # 版本日志，与图谱管理页共用
 
 STATUS_PENDING = "待人工审核后并入故障树图谱"
 STATUS_MERGED = "已审核通过并入图谱"
@@ -225,7 +228,7 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
                         _stamp(it)
                 _write_queue(items)
         else:
-            approve(record_id)
+            approve(record_id, auto=True)
             with _QUEUE_LOCK:
                 items = _read_queue()
                 for it in items:
@@ -235,6 +238,22 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
                 _write_queue(items)
 
     return next((it for it in _read_queue() if it["record_id"] == record_id), None)
+
+
+def _log_version(ver: str, record_id: str, auto: bool) -> None:
+    """审核并入后追加版本日志（与图谱管理页手工编辑共用同一份日志）。"""
+    try:
+        log = []
+        if VERSIONS_FILE.exists():
+            log = json.loads(VERSIONS_FILE.read_text(encoding="utf-8"))
+        log.insert(0, {
+            "version": ver,
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "action": f"知识回流并入 {record_id}（{'AI 高置信自动入库' if auto else '人工审核通过'}）",
+        })
+        VERSIONS_FILE.write_text(json.dumps(log[:50], ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - 日志失败不影响并入主流程
+        pass
 
 
 def _norm_name(s: str) -> str:
@@ -260,7 +279,7 @@ def _check_conflict(kg: FaultTree, draft: dict) -> str | None:
     return None
 
 
-def approve(record_id: str, fault_id: str | None = None) -> str:
+def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> str:
     """审核通过：优先按 AI 草案并入（目标故障/诱因/步骤/成本/风险/概率），无草案按原逻辑降级。"""
     items = _read_queue()
     target = next((it for it in items if it["record_id"] == record_id), None)
@@ -298,11 +317,13 @@ def approve(record_id: str, fault_id: str | None = None) -> str:
         source=record_id,
     )
     kg.save()
+    ver = FaultTree().data["meta"]["version"]
+    _log_version(ver, record_id, auto)
     _set_status(record_id, STATUS_MERGED)
     extra = f"，AI 草案置信度 {draft.get('confidence', '中')}" if draft else ""
     return (
         f"已并入图谱：{record_id} -> {fid} / {cid}{extra}\n"
-        f"图谱版本升至 {FaultTree().data['meta']['version']}，"
+        f"图谱版本升至 {ver}，"
         f"该故障的诱因排查链路已实时更新。"
     )
 

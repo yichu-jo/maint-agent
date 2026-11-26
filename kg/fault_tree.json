@@ -4,7 +4,7 @@
       "VMC850",
       "VMC650"
     ],
-    "version": "1.13",
+    "version": "1.14",
     "note": "故障树数据基于公开报警手册与通用维修经验整理，配件型号为示例，以实物铭牌为准"
   },
   "faults": {
@@ -28,7 +28,8 @@
         "C_DRIVER_FAIL",
         "C_REFLOW_001",
         "C_REFLOW_002",
-        "C_REFLOW_003"
+        "C_REFLOW_003",
+        "C_REFLOW_011"
       ]
     },
     "F_LUB_PRESSURE": {
@@ -736,6 +737,17 @@
       ],
       "parts": [],
       "risk_note": "来源：现场维修回流案例（R-E2E-REFRESH-3），经人工审核并入"
+    },
+    "C_REFLOW_011": {
+      "name": "润滑油不足",
+      "prob": 0.1,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "补充润滑油后试机正常"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-20261126-006），经人工审核并入"
     }
   },
   "parts": {
