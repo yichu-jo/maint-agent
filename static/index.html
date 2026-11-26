@@ -23,7 +23,7 @@ header .reset-btn { margin-left: 14px; font-size: 12px; color: var(--muted); bac
 header .reset-btn:hover { color: var(--brand2); border-color: var(--brand); }
 main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
 /* 左侧对话区 */
-.chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
+.chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; overflow-y: auto; }
 .messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .msg { max-width: 82%; padding: 12px 14px; border-radius: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 .msg.user { align-self: flex-end; background: #24406b; border-bottom-right-radius: 4px; }
@@ -60,7 +60,7 @@ main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-h
 .inputbar .cam { width: 58px; font-size: 13px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
 .inputbar .cam:disabled { opacity: 0.5; cursor: default; }
 .inputbar .cam.on { color: #fff; background: var(--brand); border-color: var(--brand); }
-.vision-card { align-self: stretch; max-width: 96%; background: var(--panel2); border: 1px solid var(--brand); border-radius: 12px; padding: 14px; }
+.vision-card { align-self: stretch; max-width: 96%; flex-shrink: 0; background: var(--panel2); border: 1px solid var(--brand); border-radius: 12px; padding: 14px; }
 .vision-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--brand2); }
 .vision-cancel { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; }
 .vision-status { color: var(--text); font-size: 13px; line-height: 1.6; margin: 8px 0; }
@@ -581,8 +581,14 @@ async function confirmVision() {
   $("visionCancel").disabled = true;
   $("visionStatus").textContent = "已确认，正在进入现有报修排查流程…";
   $("input").value = lines.join("\n");
-  await send();
-  setVisionBusy(false);
+  try {
+    await send();
+    setVisionBusy(false);
+    cancelVision();
+  } catch (e) {
+    setVisionBusy(false);
+    $("visionStatus").textContent = "发送失败，请检查网络后点击重试，或直接点发送按钮。";
+  }
 }
 
 function cancelVision() {
@@ -592,6 +598,7 @@ function cancelVision() {
   $("visionCard").style.display = "none";
   $("visionPreview").removeAttribute("src");
   ["visionDevice", "visionCodes", "visionPhenomena", "visionNotes"].forEach(id => $(id).value = "");
+  $("view-chat").scrollTop = 0;
 }
 
 async function loadVisionStatus() {
