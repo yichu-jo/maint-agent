@@ -16,6 +16,15 @@ from tools import TOOLS_SCHEMA, dispatch
 
 BASE_DIR = Path(__file__).parent
 
+# 文档库文件名 -> 给师傅看的来源标签（标准依据与历史案例分开标记）
+DOC_LABELS = {
+    "manual_alarm_codes.txt": "报警手册",
+    "vmc850_maintenance.txt": "保养规范",
+    "repair_history.txt": "维修案例",
+}
+_CITE_MAX = 8          # 单轮回复最多带 8 条来源，防止刷屏
+_CITE_EXCERPT = 220    # 点击来源时展示的原文摘录长度
+
 SYSTEM_PROMPT = """你是"Maint-Agent"，面向中小机加工工厂的设备维保智能体，服务对象是车间维修师傅和设备管理员。
 
 你的工作方式：
@@ -100,26 +109,62 @@ class MaintAgent:
         }
         self.all_schemas = KG_QUERIES_SCHEMA + TOOLS_SCHEMA
         self.trace: list[str] = []   # 工具调用轨迹，供演示展示
+        self.citations: list[dict] = []  # 本轮回复引用的图谱节点与文档原文，供前端溯源展示
+        self._cite_keys: set = set()
 
     # ---------- 本地知识查询 ----------
+
+    def _cite(self, item: dict):
+        """登记一条来源引用，同一来源本轮只记一次。"""
+        key = (item.get("label"), item.get("excerpt"))
+        if key in self._cite_keys:
+            return
+        self._cite_keys.add(key)
+        if len(self.citations) < _CITE_MAX:
+            self.citations.append(item)
 
     def _match_fault(self, text: str) -> str:
         fault = self.kg.match_fault(text)
         if not fault:
             known = "；".join(f"{f['name']}（报警码 {'/'.join(f['alarm_codes'])}）" for f in self.kg.list_faults())
             return f"故障树中未匹配到该故障。当前图谱覆盖的故障有：{known}。建议切换 RAG 检索并提示管理员补充图谱。"
+        risk = fault.get("risk_note", "")
+        excerpt = f"现象：{fault.get('phenomenon', '')}"
+        if risk:
+            excerpt += f"。风险提醒：{risk}"
+        self._cite({
+            "kind": "graph",
+            "label": "故障图谱",
+            "title": f"{fault.get('device', '')} {fault['name']}".strip(),
+            "excerpt": excerpt,
+        })
         return json_dumps(fault)
 
     def _get_causes(self, fault_id: str) -> str:
         causes = self.kg.ranked_causes(fault_id)
         if not causes:
             return f"图谱中不存在故障 {fault_id}"
+        fault_name = self.kg.faults.get(fault_id, {}).get("name", fault_id)
+        names = "；".join(f"{c['name']}（成本{c['cost']}）" for c in causes[:4])
+        self._cite({
+            "kind": "graph",
+            "label": "故障图谱",
+            "title": f"{fault_name} 排查链",
+            "excerpt": f"共 {len(causes)} 类诱因，由简到繁：{names}",
+        })
         return json_dumps(causes)
 
     def _search_docs(self, query: str) -> str:
         hits = self.retriever.search(query, top_k=3)
         if not hits:
             return "文档库中未检索到相关内容。"
+        for h in hits:
+            self._cite({
+                "kind": "doc",
+                "label": DOC_LABELS.get(h["doc"], h["doc"].rsplit(".", 1)[0]),
+                "title": h["doc"],
+                "excerpt": h["text"][:_CITE_EXCERPT],
+            })
         return json_dumps([
             {"来源": h["doc"], "相关度": h["score"], "内容摘录": h["text"][:400]}
             for h in hits
@@ -146,6 +191,8 @@ class MaintAgent:
         raise RuntimeError(f"大模型调用失败（已重试 3 次）：{last_err}") from last_err
 
     def chat(self, user_input: str, max_rounds: int = 8) -> str:
+        self.citations = []
+        self._cite_keys = set()
         self.messages.append({"role": "user", "content": user_input})
         for _ in range(max_rounds):
             resp = self._call_llm()

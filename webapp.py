@@ -22,7 +22,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
 from kg_review import _read_queue, _write_queue, approve  # noqa: E402
+from steps import extract_current_step  # noqa: E402
 from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
+from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
 
 app = Flask(__name__, static_folder="static")
 STATE_DIR = Path(__file__).parent / "data"
@@ -32,6 +34,7 @@ _AGENTS_LOCK = threading.Lock()
 _AGENTS_MAX = 30                                        # 进程内缓存上限，超出淘汰最早会话
 _KG = None                                              # 全局共享：故障树知识图谱
 _RETRIEVER = None                                       # 全局共享：文档检索器
+vision_analyzer = VisionAnalyzer()
 
 
 def _shared_knowledge():
@@ -58,6 +61,13 @@ def access_gate():
     if request.endpoint == "login":
         return None
     return redirect("/login")
+
+
+@app.before_request
+def vision_upload_guard():
+    if request.path == "/api/vision/analyze" and (request.content_length or 0) > MAX_REQUEST_BYTES:
+        return jsonify({"error": "照片请求过大，请选择 6MB 以内的图片"}), 413
+    return None
 
 
 @app.get("/login")
@@ -240,7 +250,11 @@ def chat():
     except Exception as e:  # noqa: BLE001 - 演示环境下把异常转成可读回复
         return jsonify({"error": f"调用失败：{e}"}), 500
     sync = _sync_conversation(message, reply, agent)
-    return jsonify({"reply": reply, "trace": agent.trace, "sync": sync})
+    step = extract_current_step(reply)
+    return jsonify({
+        "reply": reply, "trace": agent.trace, "sync": sync,
+        "step": step, "citations": agent.citations,
+    })
 
 
 @app.post("/api/reset")
@@ -249,6 +263,25 @@ def reset():
     with _AGENTS_LOCK:
         _AGENTS.pop(_session_id(), None)
     return jsonify({"ok": True})
+
+
+@app.get("/api/vision/status")
+def vision_status():
+    return jsonify(vision_analyzer.status())
+
+
+@app.post("/api/vision/analyze")
+def vision_analyze():
+    """提取照片中的报警码与可见异常；此接口不进入对话、不写任何维保数据。"""
+    upload = request.files.get("file")
+    if upload is None:
+        return jsonify({"error": "未收到照片"}), 400
+    try:
+        data = upload.read(MAX_IMAGE_BYTES + 1)
+        result = vision_analyzer.analyze(prepare_image(data))
+    except VisionError as e:
+        return jsonify({"error": str(e)}), e.status_code
+    return jsonify(result)
 
 
 # ---------- 数据面板 ----------

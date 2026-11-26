@@ -37,6 +37,13 @@ main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-h
 .msg.bot .bot-body { flex: 1; min-width: 0; }
 .tts-btn { flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--muted); cursor: pointer; font-size: 14px; }
 .tts-btn:hover { color: var(--brand2); border-color: var(--brand); }
+.tts-btn.speaking { color: #fff; background: var(--danger); border-color: var(--danger); }
+.cites { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.cite-chip { font-size: 12px; color: #b9c6d4; background: var(--panel2); border: 1px solid #3a4756; border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.cite-chip:hover { color: var(--brand2); border-color: var(--brand); }
+.cite-chip.on { color: var(--brand2); border-color: var(--brand); background: rgba(46, 168, 108, .14); font-weight: 600; }
+.cite-panel { flex-basis: 100%; background: var(--panel2); border: 1px dashed #3a4756; border-radius: 8px; padding: 8px 12px; font-size: 12.5px; color: #b9c6d4; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.inputbar .mic.on { color: #fff; background: var(--brand); border-color: var(--brand); }
 .approve-btn { font-size: 12px; color: #fff; background: var(--brand2); border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
 .approve-btn:hover { opacity: 0.9; }
 .typing { color: var(--muted); font-size: 12px; padding: 4px 14px; display: none; }
@@ -50,6 +57,24 @@ main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-h
 .inputbar button:disabled { opacity: 0.5; cursor: default; }
 .inputbar .mic { width: 52px; font-size: 20px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
 .inputbar .mic.listening { color: #fff; background: var(--danger); border-color: var(--danger); animation: pulse 1.2s infinite; }
+.inputbar .cam { width: 58px; font-size: 13px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
+.inputbar .cam:disabled { opacity: 0.5; cursor: default; }
+.inputbar .cam.on { color: #fff; background: var(--brand); border-color: var(--brand); }
+.vision-card { align-self: stretch; max-width: 96%; background: var(--panel2); border: 1px solid var(--brand); border-radius: 12px; padding: 14px; }
+.vision-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--brand2); }
+.vision-cancel { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; }
+.vision-status { color: var(--text); font-size: 13px; line-height: 1.6; margin: 8px 0; }
+.vision-preview { display: block; max-width: min(100%, 420px); max-height: 220px; margin: 10px auto; object-fit: contain; border-radius: 8px; border: 1px solid var(--border); }
+.vision-preview[hidden] { display: none; }
+.vision-fields { display: grid; gap: 10px; margin-top: 10px; }
+.vision-fields label { color: var(--muted); font-size: 12px; }
+.vision-fields input, .vision-fields textarea { width: 100%; margin-top: 4px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font: inherit; outline: none; }
+.vision-fields textarea { resize: vertical; min-height: 70px; }
+.vision-notes { white-space: pre-wrap; color: var(--warn); font-size: 12px; line-height: 1.6; margin-top: 8px; }
+.vision-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
+.vision-actions span { color: var(--muted); font-size: 11.5px; }
+.vision-confirm { flex: none; background: var(--brand); color: #fff; border: none; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+.vision-confirm:disabled { opacity: 0.5; cursor: default; }
 @keyframes pulse { 50% { opacity: 0.75; } }
 /* 右侧数据面板 */
 .panel { display: flex; flex-direction: column; min-height: 0; }
@@ -213,6 +238,18 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
 <main id="view-chat" class="view active">
   <section class="chat">
     <div class="messages" id="messages"></div>
+    <div id="visionCard" class="vision-card" style="display:none">
+      <div class="vision-head"><b>拍照识别结果 · 待人工确认</b><button id="visionCancel" class="vision-cancel" onclick="cancelVision()">取消</button></div>
+      <div id="visionStatus" class="vision-status" role="status"></div>
+      <img id="visionPreview" class="vision-preview" alt="待确认的现场照片" hidden>
+      <div class="vision-fields">
+        <label>设备型号 / 编号（可选）<input id="visionDevice" maxlength="60" placeholder="看不清可留空"></label>
+        <label>报警码（可修改，多个用逗号分隔）<input id="visionCodes" maxlength="500" placeholder="例如：X03，506"></label>
+        <label>疑似可见异常（每行一项，可删除不确定项）<textarea id="visionPhenomena" rows="3" maxlength="1200" placeholder="例如：疑似渗油——主轴下方"></textarea></label>
+      </div>
+      <div id="visionNotes" class="vision-notes"></div>
+      <div class="vision-actions"><span>确认后才进入报修排查；外观异常不等于根因。</span><button id="visionConfirm" class="vision-confirm" onclick="confirmVision()">确认并发起报修</button></div>
+    </div>
     <div class="typing" id="typing">智能体正在排查中，可能需要十几秒…</div>
     <div class="suggestions">
       <button onclick="quick(this)">这台VMC850开机就报伺服过载，X03，主轴转不动，昨天还正常</button>
@@ -222,7 +259,10 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
       <button onclick="quick(this)">本月设备最高发的故障是什么，停机多久</button>
     </div>
     <div class="inputbar">
+      <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
       <textarea id="input" placeholder="描述设备故障，例如：VMC850 报 X03 伺服过载…（Ctrl+Enter 发送）"></textarea>
+      <button id="photo" class="cam" title="拍照识别报警码和可见异常" onclick="openPhotoPicker()">拍照</button>
+      <button id="speakAuto" class="cam" title="语音播报已关闭：点按开启后自动朗读" onclick="toggleAutoSpeak()">播报</button>
       <button id="mic" class="mic" title="语音报修" onclick="toggleMic()">🎤</button>
       <button id="send" onclick="send()">发送</button>
     </div>
@@ -254,7 +294,7 @@ function switchTab(btn, idx) {
   $("tab" + idx).classList.add("active");
 }
 
-function addMsg(role, text) {
+function addMsg(role, text, speakText, citations) {
   const div = document.createElement("div");
   div.className = "msg " + (role === "user" ? "user" : "bot");
   if (role === "user") {
@@ -267,23 +307,125 @@ function addMsg(role, text) {
     body.innerHTML = mdLite(text);
     const speak = document.createElement("button");
     speak.className = "tts-btn";
-    speak.title = "朗读排查指引";
+    speak.title = "朗读当前检修步骤";
     speak.textContent = "🔊";
-    speak.onclick = () => toggleSpeak(text, speak);
+    speak.onclick = () => toggleSpeak(speakText || text, speak);
     row.appendChild(body);
     row.appendChild(speak);
     div.appendChild(row);
+    addCites(div, citations);
   }
   $("messages").appendChild(div);
   $("messages").scrollTop = $("messages").scrollHeight;
 }
 
-function toggleSpeak(text, btn) {
-  if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
-  const u = new SpeechSynthesisUtterance(text.replace(/\*\*/g, ""));
+// ---------- 引用溯源：本轮结论用到的图谱节点与文档原文，点击看摘录 ----------
+function addCites(container, cites) {
+  if (!cites || !cites.length) return;
+  const wrap = document.createElement("div");
+  wrap.className = "cites";
+  const panel = document.createElement("div");
+  panel.className = "cite-panel";
+  panel.style.display = "none";
+  const label = document.createElement("div");
+  label.className = "trace-label";
+  label.textContent = "📚 依据来源";
+  wrap.appendChild(label);
+  cites.forEach(c => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "cite-chip";
+    chip.textContent = c.label || "来源";
+    chip.onclick = () => {
+      const open = panel.style.display !== "none" && panel.dataset.chip === chip.textContent;
+      wrap.querySelectorAll(".cite-chip.on").forEach(b => b.classList.remove("on"));
+      if (open) { panel.style.display = "none"; panel.dataset.chip = ""; return; }
+      chip.classList.add("on");
+      panel.textContent = (c.title ? "【" + c.title + "】" : "") + (c.excerpt || "");
+      panel.dataset.chip = chip.textContent;
+      panel.style.display = "block";
+    };
+    wrap.appendChild(chip);
+  });
+  wrap.appendChild(panel);
+  container.appendChild(wrap);
+}
+
+// ---------- 语音播报：只念当前检修步骤，分句排队朗读 ----------
+const speechState = { queue: [], playing: false, btn: null, voice: null, auto: false };
+
+function pickChineseVoice() {
+  const voices = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+  if (!voices.length) return null;
+  return voices.find(v => /^zh[-_]CN/i.test(v.lang))
+      || voices.find(v => /^zh/i.test(v.lang))
+      || null;
+}
+
+if (window.speechSynthesis) {
+  speechState.voice = pickChineseVoice();
+  speechSynthesis.onvoiceschanged = () => { speechState.voice = pickChineseVoice(); };
+}
+
+// 长文本在部分浏览器会被截断，按句号切成短句依次朗读
+function splitSentences(text) {
+  const parts = String(text || "").split(/(?<=[。！？!?；;\n])/);
+  return parts.map(s => s.trim()).filter(Boolean);
+}
+
+function speakQueue() {
+  if (!speechState.queue.length) {
+    speechState.playing = false;
+    if (speechState.btn) speechState.btn.classList.remove("speaking");
+    speechState.btn = null;
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(speechState.queue.shift());
   u.lang = "zh-CN";
   u.rate = 1.05;
+  const voice = speechState.voice || pickChineseVoice();
+  if (voice) { u.voice = voice; u.lang = voice.lang; }
+  u.onend = speakQueue;
+  u.onerror = () => { speechState.queue = []; speakQueue(); };
   speechSynthesis.speak(u);
+}
+
+function toggleSpeak(text, btn) {
+  if (!window.speechSynthesis) { alert("当前浏览器不支持语音播报，请换 Chrome 或 Edge。"); return; }
+  if (speechState.playing && speechState.btn === btn) { stopSpeak(); return; }
+  stopSpeak();
+  speechState.queue = splitSentences(text);
+  if (!speechState.queue.length) return;
+  speechState.playing = true;
+  speechState.btn = btn || null;
+  if (btn) btn.classList.add("speaking");
+  speakQueue();
+}
+
+function stopSpeak() {
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  speechState.queue = [];
+  speechState.playing = false;
+  if (speechState.btn) speechState.btn.classList.remove("speaking");
+  speechState.btn = null;
+}
+
+function toggleAutoSpeak() {
+  speechState.auto = !speechState.auto;
+  $("speakAuto").classList.toggle("on", speechState.auto);
+  $("speakAuto").title = speechState.auto
+    ? "语音播报已开启：每条回复自动朗读当前检修步骤"
+    : "语音播报已关闭：点按开启后自动朗读";
+  if (!speechState.auto) stopSpeak();
+}
+
+function speakStep(text) {
+  if (!speechState.auto || !text) return;
+  stopSpeak();
+  speechState.queue = splitSentences(text);
+  if (!speechState.queue.length) return;
+  speechState.playing = true;
+  speakQueue();
 }
 
 function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
@@ -308,6 +450,7 @@ async function send() {
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
+  stopSpeak();
   addMsg("user", text);
   $("send").disabled = true;
   $("typing").style.display = "block";
@@ -320,7 +463,10 @@ async function send() {
     $("typing").style.display = "none";
     if (data.error) { addMsg("bot", "⚠ " + data.error); }
     else {
-      addMsg("bot", data.reply); addTrace(data.trace);
+      const step = data.step || {};
+      addMsg("bot", data.reply, step.text, data.citations);
+      speakStep(step.text);
+      addTrace(data.trace);
       if (data.sync && data.sync.wo_no) {
         const s = data.sync;
         addTrace(["📥 已同步 · 工单 " + s.wo_no + (s.kg_id ? " · 知识回流 " + s.kg_id : "") + (s.parts && s.parts.length ? " · 备件 " + s.parts.join("/") : "")], true);
@@ -336,6 +482,127 @@ async function send() {
 }
 
 function quick(btn) { $("input").value = btn.textContent; send(); }
+
+let visionAvailable = false, visionBusy = false, visionUrl = null;
+
+function setVisionBusy(busy) {
+  visionBusy = busy;
+  $("photo").disabled = busy;
+}
+
+function showVisionCard(data, previewUrl) {
+  if (visionUrl && visionUrl !== previewUrl) URL.revokeObjectURL(visionUrl);
+  visionUrl = previewUrl || null;
+  $("visionCard").style.display = "block";
+  $("visionStatus").textContent = data.message || "请核对识别结果，也可以直接手工修改。";
+  $("visionDevice").value = data.device || "";
+  $("visionCodes").value = (data.alarm_codes || []).map(item => item.code).join("，");
+  $("visionPhenomena").value = (data.visible_phenomena || []).map(item => {
+    let line = item.label || "其他可见异常";
+    if (item.location) line += "——" + item.location;
+    if (item.description) line += "：" + item.description;
+    return line;
+  }).join("\n");
+  const notes = [data.note, ...(data.uncertainties || [])].filter(Boolean);
+  $("visionNotes").textContent = notes.join("\n");
+  $("visionConfirm").disabled = false;
+  $("visionCancel").disabled = false;
+  const preview = $("visionPreview");
+  if (previewUrl) {
+    preview.src = previewUrl;
+    preview.hidden = false;
+  } else {
+    preview.removeAttribute("src");
+    preview.hidden = true;
+  }
+  $("visionCard").scrollIntoView({ block: "nearest" });
+}
+
+function openPhotoPicker() {
+  if (visionBusy) return;
+  if (!visionAvailable) {
+    showVisionCard({ message: "视觉服务尚未配置或暂时不可用。你可以直接手工填写报警码和可见异常，确认后报修。" });
+    return;
+  }
+  $("photoInput").click();
+}
+
+async function handlePhoto(file) {
+  if (visionBusy || !file) return;
+  const allowed = ["image/jpeg", "image/png", "image/webp"];
+  if (!allowed.includes(file.type) || file.size > 6 * 1024 * 1024) {
+    showVisionCard({ message: "请选择 6MB 以内的 JPG、PNG 或 WebP 静态照片，也可以直接手工填写。" });
+    return;
+  }
+  setVisionBusy(true);
+  const previewUrl = URL.createObjectURL(file);
+  showVisionCard({ message: "正在识别报警码和可见异常，请稍候…" }, previewUrl);
+  $("visionConfirm").disabled = true;
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const resp = await fetch("/api/vision/analyze", { method: "POST", body: form });
+    const data = await resp.json();
+    if (!resp.ok) {
+      const errorPreview = (resp.status === 400 || resp.status === 413) ? null : previewUrl;
+      showVisionCard({ message: (data.error || "照片识别失败") + "。你可以直接手工填写后报修。" }, errorPreview);
+    } else {
+      showVisionCard(data, previewUrl);
+    }
+  } catch (e) {
+    showVisionCard({ message: "照片识别请求失败，请检查网络。你也可以直接手工填写后报修。" }, previewUrl);
+  } finally {
+    setVisionBusy(false);
+  }
+}
+
+$("photoInput").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  await handlePhoto(file);
+});
+
+async function confirmVision() {
+  if (visionBusy) return;
+  const device = $("visionDevice").value.trim();
+  const codes = $("visionCodes").value.split(/[，,、;；]+/).map(v => v.trim()).filter(Boolean);
+  const phenomena = $("visionPhenomena").value.split("\n").map(v => v.trim()).filter(Boolean);
+  if (!codes.length && !phenomena.length) {
+    alert("请至少填写或确认一个报警码、可见异常。");
+    return;
+  }
+  const lines = ["请根据以下经人工确认的现场照片信息进行排查："];
+  if (device) lines.push("设备：" + device);
+  if (codes.length) lines.push("报警码：" + codes.join("、"));
+  if (phenomena.length) lines.push("可见异常：" + phenomena.join("；"));
+  lines.push("以上内容已人工核对；可见异常只是外观现象，不代表已确认根因。请先给出第一步排查。");
+  setVisionBusy(true);
+  $("visionConfirm").disabled = true;
+  $("visionCancel").disabled = true;
+  $("visionStatus").textContent = "已确认，正在进入现有报修排查流程…";
+  $("input").value = lines.join("\n");
+  await send();
+  setVisionBusy(false);
+}
+
+function cancelVision() {
+  if (visionBusy) return;
+  if (visionUrl) URL.revokeObjectURL(visionUrl);
+  visionUrl = null;
+  $("visionCard").style.display = "none";
+  $("visionPreview").removeAttribute("src");
+  ["visionDevice", "visionCodes", "visionPhenomena", "visionNotes"].forEach(id => $(id).value = "");
+}
+
+async function loadVisionStatus() {
+  try {
+    const resp = await fetch("/api/vision/status");
+    if (!resp.ok) throw new Error("status");
+    visionAvailable = (await resp.json()).configured;
+  } catch (e) {
+    visionAvailable = false;
+  }
+}
 document.addEventListener("keydown", e => {
   if (e.ctrlKey && e.key === "Enter") send();
 });
@@ -368,6 +635,7 @@ let recog = null, listening = false;
 function toggleMic() {
   if (!recog) return;
   if (listening) { recog.stop(); return; }
+  stopSpeak();  // 播报时开麦会把播报内容当成用户语音
   listening = true;
   $("mic").classList.add("listening");
   $("input").placeholder = "正在听…请说出故障描述（如：VMC850 开机报伺服过载 X03）";
@@ -589,6 +857,7 @@ function delPending(rid) {
     .catch(() => alert("请求失败，请检查服务"));
 }
 
+loadVisionStatus();
 refreshPanel();
 </script>
 </body>
