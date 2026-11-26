@@ -4,7 +4,7 @@
       "VMC850",
       "VMC650"
     ],
-    "version": "1.10",
+    "version": "1.13",
     "note": "故障树数据基于公开报警手册与通用维修经验整理，配件型号为示例，以实物铭牌为准"
   },
   "faults": {
@@ -125,7 +125,8 @@
       "causes": [
         "C_AIR_FILTER",
         "C_COMPRESSOR_SET",
-        "C_AIR_LEAK"
+        "C_AIR_LEAK",
+        "C_REFLOW_009"
       ]
     },
     "F_COOLANT_LOW": {
@@ -141,7 +142,8 @@
       "causes": [
         "C_COOLANT_LEVEL",
         "C_COOLANT_PIPE",
-        "C_COOLANT_PUMP"
+        "C_COOLANT_PUMP",
+        "C_REFLOW_010"
       ]
     },
     "F_TURRET_INDEX": {
@@ -196,6 +198,17 @@
       "risk_note": "AI 预审核草案，置信度 高；来源：知识回流案例（R-E2E-AUTO-2），经人工审核并入",
       "causes": [
         "C_REFLOW_007"
+      ]
+    },
+    "F_REFLOW_003": {
+      "name": "液压站压力波动（夹紧力不稳）",
+      "device": "VMC850",
+      "alarm_codes": [],
+      "phenomenon": "液压站压力波动，夹紧力不稳",
+      "severity": "中",
+      "risk_note": "AI 预审核草案，置信度 高；来源：知识回流案例（R-E2E-REFRESH-1），经人工审核并入",
+      "causes": [
+        "C_REFLOW_008"
       ]
     }
   },
@@ -680,6 +693,49 @@
       ],
       "parts": [],
       "risk_note": "来源：现场维修回流案例（R-E2E-AUTO-2），经人工审核并入"
+    },
+    "C_REFLOW_008": {
+      "name": "液压油路进气导致压力波动",
+      "prob": 0.8,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "检查液压站油位和吸油管路，确认没有吸空或漏气的地方",
+        "对液压管路进行排气操作，排空管路里的空气",
+        "重新给液压系统增压，观察压力表是否稳定",
+        "做保压测试，确认压力能保持住",
+        "试运行夹紧动作，确认夹紧力恢复稳定"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-E2E-REFRESH-1），经人工审核并入"
+    },
+    "C_REFLOW_009": {
+      "name": "气源三联件调压阀漂移，气压偏低",
+      "prob": 0.8,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "查看气源三联件上的压力表，确认气压是否低于 0.6MPa",
+        "把调压阀重新整定到 0.6MPa",
+        "检查气源管路各接头，确认没有漏气",
+        "手动执行换刀动作，确认气缸动作和换刀恢复正常"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-E2E-REFRESH-2），经人工审核并入"
+    },
+    "C_REFLOW_010": {
+      "name": "冷却液箱过滤网堵塞未及时清理",
+      "prob": 0.8,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "打开冷却液箱，查看过滤网上是否积满杂质",
+        "拆下过滤网，用水冲洗干净",
+        "更换冷却液滤芯",
+        "拆下喷嘴清理堵塞物，装回后试机看流量是否恢复"
+      ],
+      "parts": [],
+      "risk_note": "来源：现场维修回流案例（R-E2E-REFRESH-3），经人工审核并入"
     }
   },
   "parts": {

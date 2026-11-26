@@ -274,6 +274,30 @@ async function loadKg() {
   } catch (e) { /* 忽略 */ }
 }
 
+// 图谱自动刷新轮询：AI 自动入库/管理员审核并入后，本页无需手动刷新即自动更新
+let _kgVer = "";
+let _kgPollBusy = false;
+async function pollKg() {
+  if (_kgPollBusy) return;
+  _kgPollBusy = true;
+  try {
+    const r = await fetch("/api/kg");
+    const kg = await r.json();
+    const v = kg.meta.version;
+    if (_kgVer && v !== _kgVer) {
+      await loadKg();
+      const el = $("kg-ver");
+      if (el) {
+        el.style.color = "var(--warn)";
+        setTimeout(() => { el.style.color = ""; }, 5000);
+      }
+    }
+    _kgVer = v;
+  } catch (e) { /* 忽略 */ }
+  _kgPollBusy = false;
+}
+setInterval(pollKg, 8000);
+
 function switchKgTab(btn, name) {
   btn.parentElement.querySelectorAll("button").forEach(b => b.classList.remove("active"));
   btn.classList.add("active");
