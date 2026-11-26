@@ -145,5 +145,68 @@ class QueueFlowTests(unittest.TestCase):
         self.assertIn("F_REFLOW_001", msg)
 
 
+class FakeKG:
+    """轻量图谱替身：覆盖 ensure_draft 自动入库路径所需的 FaultTree 接口。"""
+
+    def __init__(self):
+        self.faults = {"F_LUB_PRESSURE": {"name": "润滑系统压力异常", "causes": ["C1"]}}
+        self.causes = {"C1": {"name": "油品耗尽"}}
+        self.data = {"meta": {"version": "1.7"}}
+
+    def list_faults(self):
+        return [{"id": k, "name": v["name"], "alarm_codes": []} for k, v in self.faults.items()]
+
+    def add_cause(self, fault_id, **kw):
+        self.added_cause = {"fault_id": fault_id, **kw}
+        return "C_NEW"
+
+    def add_fault(self, fid, **kw):
+        self.faults[fid] = {"name": kw.get("name"), "causes": []}
+        return fid
+
+    def save(self):
+        pass
+
+
+class AutoMergeTests(unittest.TestCase):
+    """高置信度自动入库 / 冲突转人工 / 中低置信转人工。"""
+
+    def setUp(self):
+        self.store = [dict(REC)]
+
+    def _patch_queue(self):
+        return (patch.object(kg_review, "_read_queue", side_effect=lambda: [dict(x) for x in self.store]),
+                patch.object(kg_review, "_write_queue", side_effect=lambda items: setattr(self, "store", [dict(x) for x in items])))
+
+    def _draft_reply(self, confidence, cause="接头松动渗油"):
+        return json.dumps({"fault_id": "F_LUB_PRESSURE", "cause_name": cause,
+                           "check_steps": ["紧固接头"], "confidence": confidence}, ensure_ascii=False)
+
+    def test_high_confidence_auto_merges(self):
+        pr, pw = self._patch_queue()
+        with pr, pw, patch.object(kg_review, "_client", return_value=_fake_client(self._draft_reply("高"))), \
+             patch.object(kg_review, "FaultTree", FakeKG):
+            rec = ensure_draft("R-TEST-001")
+        self.assertEqual(rec["status"], kg_review.STATUS_MERGED)
+        self.assertTrue(rec.get("auto_merged"))
+
+    def test_high_confidence_with_conflict_stays_manual(self):
+        pr, pw = self._patch_queue()
+        # 诱因名与 FakeKG 中已有 C1「油品耗尽」同名（去空格比对）→ 冲突
+        with pr, pw, patch.object(kg_review, "_client", return_value=_fake_client(self._draft_reply("高", cause="油品耗尽"))), \
+             patch.object(kg_review, "FaultTree", FakeKG):
+            rec = ensure_draft("R-TEST-001")
+        self.assertEqual(rec["status"], kg_review.STATUS_PENDING)
+        self.assertIn("疑似重复", rec.get("auto_note", ""))
+
+    def test_medium_confidence_stays_manual(self):
+        pr, pw = self._patch_queue()
+        with pr, pw, patch.object(kg_review, "_client", return_value=_fake_client(self._draft_reply("中"))), \
+             patch.object(kg_review, "FaultTree", FakeKG):
+            rec = ensure_draft("R-TEST-001")
+        self.assertEqual(rec["status"], kg_review.STATUS_PENDING)
+        self.assertNotIn("auto_merged", rec)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

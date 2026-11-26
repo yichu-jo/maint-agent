@@ -29,6 +29,7 @@ STATUS_DRAFT_FAILED = "AI 草案生成失败，待人工审核后并入故障树
 
 _QUEUE_LOCK = threading.Lock()   # 队列文件读写互斥（后台草案线程 vs 管理员操作）
 DRAFT_STALE_SEC = 120            # 抽取中超过该时长视为线程已死（容器休眠/重启残留）
+AUTO_MERGE_CONF = "高"           # 置信度达到该档且无冲突的案例自动入库，中低置信转人工
 
 
 def _stamp(it: dict) -> None:
@@ -97,6 +98,7 @@ DRAFT_SYSTEM = """你是数控机床维保知识工程师。任务：把一条�
 2. 目标故障：优先从【已有故障】中按设备型号与故障类型选择 fault_id 并入；确实都不匹配才选 "NEW"，并给出 fault_name。
 3. check_steps 是给维修师傅的操作步骤：由简到繁、每步一个动作、说车间师傅能听懂的话，必须从处置动作整理而来，不得虚构检测手段。
 4. prob 是该诱因引发该故障的先验概率（0~1 小数），按处置动作与故障现象的对应强度保守估计。
+5. confidence 判定标准：高 = 设备、故障现象、根因、处置动作四要素齐全且处置与故障对应明确；中 = 有要素缺失或处置描述模糊；低 = 信息严重不足、无法形成可复核的案例。
 只输出 JSON，不要输出其他文字。"""
 
 
@@ -210,7 +212,52 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
                 it["status"] = STATUS_PENDING
                 _stamp(it)
         _write_queue(items)
+
+    # AI 自动入库：高置信度且与图谱无冲突 → 直接并入；有冲突或中低置信 → 转人工审核
+    if draft.get("confidence") == AUTO_MERGE_CONF:
+        conflict = _check_conflict(FaultTree(), draft)
+        if conflict:
+            with _QUEUE_LOCK:
+                items = _read_queue()
+                for it in items:
+                    if it["record_id"] == record_id:
+                        it["auto_note"] = conflict
+                        _stamp(it)
+                _write_queue(items)
+        else:
+            approve(record_id)
+            with _QUEUE_LOCK:
+                items = _read_queue()
+                for it in items:
+                    if it["record_id"] == record_id:
+                        it["auto_merged"] = True
+                        _stamp(it)
+                _write_queue(items)
+
     return next((it for it in _read_queue() if it["record_id"] == record_id), None)
+
+
+def _norm_name(s: str) -> str:
+    """名称归一化（去空格）用于重复/冲突比对。"""
+    return (s or "").replace(" ", "").strip()
+
+
+def _check_conflict(kg: FaultTree, draft: dict) -> str | None:
+    """轻量一致性校验：图谱中已存在同名故障/诱因视为疑似重复，返回冲突描述（无冲突返回 None）。"""
+    fid = draft.get("fault_id")
+    if fid == "NEW":
+        fname = _norm_name(draft.get("fault_name"))
+        for f in kg.faults.values():
+            if _norm_name(f.get("name")) == fname:
+                return f"图谱中已存在同名故障「{draft.get('fault_name')}」，疑似重复案例"
+        return None
+    if fid not in kg.faults:
+        return None
+    cname = _norm_name(draft.get("cause_name"))
+    for cid in kg.faults[fid].get("causes", []):
+        if _norm_name(kg.causes.get(cid, {}).get("name")) == cname:
+            return f"故障 {fid} 下已存在同名诱因「{draft.get('cause_name')}」，疑似重复案例"
+    return None
 
 
 def approve(record_id: str, fault_id: str | None = None) -> str:

@@ -799,7 +799,7 @@ function renderPending(pending) {
   const el = $("tab3");
   const pend = pending.filter(p => p.status.includes("待人工审核") && devMatch(p.device));
   const merged = pending.filter(p => !p.status.includes("待人工审核") && devMatch(p.device));
-  let html = `<div class="kv" style="margin-bottom:10px">维修确认或对话报修后自动进入本队列，<b style="color:var(--brand2)">AI 预审核自动抽取结构化图谱草案</b>，管理员确认后沉淀为图谱新知识——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
+  let html = `<div class="kv" style="margin-bottom:10px">维修确认或对话报修后自动进入本队列，<b style="color:var(--brand2)">AI 预审核自动抽取图谱草案</b>——<b style="color:var(--brand2)">高置信度案例自动入库</b>，存疑与冲突案例转人工确认——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
   html += `<h3 style="font-size:13px;color:var(--warn);margin-bottom:10px">待人工审核（${pend.length}）</h3>`;
   html += pend.length ? pend.map(p => {
     const st = p.status || "";
@@ -814,6 +814,7 @@ function renderPending(pending) {
         诱因：${escapeHtml(d.cause_name)}｜成本 ${escapeHtml(d.cost)}｜风险 ${escapeHtml(d.risk)}｜先验概率 ${d.prob}<br>
         排查步骤：${(d.check_steps || []).map((s, i) => `<br>&nbsp;&nbsp;${i + 1}. ${escapeHtml(s)}`).join("")}
         ${d.tags && d.tags.length ? `<br>标签：${d.tags.map(escapeHtml).join("、")}` : ""}</div>
+        ${p.auto_note ? `<div class="kv" style="color:var(--warn);margin-top:6px">⚠️ ${escapeHtml(p.auto_note)}——转人工确认</div>` : ""}
         <div style="margin-top:6px"><button class="del-btn" onclick="regenDraft('${p.record_id}')">↻ 重新抽取</button></div></div>`;
     } else if (st.includes("草案生成失败")) {
       draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜草案生成失败（${escapeHtml(p.draft_error || "模型调用异常")}）<button class="del-btn" style="margin-left:8px" onclick="regenDraft('${p.record_id}')">重新抽取</button></div>`;
@@ -834,7 +835,7 @@ function renderPending(pending) {
   html += merged.length ? merged.map(p => `
     <div class="row-card"><div class="head"><b>${p.record_id}</b>
         <span style="display:flex;align-items:center;gap:6px">
-          <span class="pill ok">${p.status.includes("驳回") ? "已驳回" : "已并入图谱"}</span>
+          <span class="pill ok">${p.status.includes("驳回") ? "已驳回" : (p.auto_merged ? "🤖 AI 自动入库" : "已并入图谱")}</span>
           <button class="del-btn" onclick="delPending('${p.record_id}')">删除</button>
         </span>
       </div>

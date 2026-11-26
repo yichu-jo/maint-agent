@@ -264,6 +264,7 @@ def _draft_worker(record_id: str):
     """后台草案线程：失败只标记队列状态，绝不影响对话主流程。"""
     try:
         ensure_draft(record_id)
+        _shared_knowledge()[0].reload()   # 高置信自动入库时同步刷新共享图谱
     except Exception:  # noqa: BLE001
         pass
 
@@ -379,6 +380,7 @@ _DRAFT_RETRYING = set()   # 正在重建草案的记录 ID，防止每次刷新�
 def _draft_retry(record_id: str):
     try:
         ensure_draft(record_id)
+        _shared_knowledge()[0].reload()   # 自愈重建可能触发自动入库，同步刷新共享图谱
     except Exception:  # noqa: BLE001
         pass
     finally:
@@ -396,6 +398,7 @@ def pending_draft():
     rec = ensure_draft(rid, force=force)
     if rec is None:
         return jsonify({"error": f"未找到记录 {rid}"}), 404
+    _shared_knowledge()[0].reload()   # 自动入库/草案更新后刷新共享图谱，保证各会话立即可见
     return jsonify(rec)
 
 
