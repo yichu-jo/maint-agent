@@ -78,7 +78,8 @@ KG_QUERIES_SCHEMA = [
 
 
 class MaintAgent:
-    def __init__(self, api_key: str | None = None, model: str = "deepseek-chat"):
+    def __init__(self, api_key: str | None = None, model: str = "deepseek-chat",
+                 kg: "FaultTree | None" = None, retriever: "BM25Retriever | None" = None):
         key = api_key or _load_api_key()
         if not key:
             raise RuntimeError(
@@ -87,8 +88,9 @@ class MaintAgent:
             )
         self.client = OpenAI(api_key=key, base_url="https://api.deepseek.com")
         self.model = model
-        self.kg = FaultTree()
-        self.retriever = BM25Retriever()
+        # 知识层（图谱/文档库）可外部共享：多会话隔离对话历史，但共用同一份知识
+        self.kg = kg if kg is not None else FaultTree()
+        self.retriever = retriever if retriever is not None else BM25Retriever()
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         # 本地知识查询工具与业务工具合并注册
         self.local_tools = {

@@ -2,7 +2,8 @@
 """Maint-Agent Web 演示服务。
 
 启动：python webapp.py  （浏览器打开 http://127.0.0.1:7860）
-说明：单用户演示模式，会话状态保存在服务端进程内。
+说明：按浏览器会话隔离 Agent 实例（多人同时访问互不串台），
+维保数据（工单/备件/图谱）全局共享。
 """
 import csv
 import io
@@ -11,6 +12,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -25,7 +27,22 @@ from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
 app = Flask(__name__, static_folder="static")
 STATE_DIR = Path(__file__).parent / "data"
 CONV_PARTS_LOG = DATA_DIR / "conversation_parts.json"   # 对话关联备件记录（自动同步）
-_agent: MaintAgent | None = None
+_AGENTS: dict[str, MaintAgent] = {}                     # 会话ID -> Agent 实例
+_AGENTS_LOCK = threading.Lock()
+_AGENTS_MAX = 30                                        # 进程内缓存上限，超出淘汰最早会话
+_KG = None                                              # 全局共享：故障树知识图谱
+_RETRIEVER = None                                       # 全局共享：文档检索器
+
+
+def _shared_knowledge():
+    """知识层全局唯一：任一会话修改图谱，其他会话立即可见。"""
+    global _KG, _RETRIEVER
+    if _KG is None:
+        from kg.graph import FaultTree
+        from rag.retriever import BM25Retriever
+        _KG = FaultTree()
+        _RETRIEVER = BM25Retriever()
+    return _KG, _RETRIEVER
 
 # ---------- 访问口令（公网演示用） ----------
 # 通过环境变量 MAINT_AGENT_PASS 修改口令；默认口令 maint2026
@@ -52,11 +69,27 @@ def login():
     return send_from_directory("static", "login.html")
 
 
+def _session_id() -> str:
+    """登录后为每个浏览器签发稳定会话 ID（隔离对话历史用）。"""
+    sid = session.get("sid")
+    if not sid:
+        sid = secrets.token_hex(8)
+        session["sid"] = sid
+    return sid
+
+
 def get_agent() -> MaintAgent:
-    global _agent
-    if _agent is None:
-        _agent = MaintAgent()
-    return _agent
+    """按浏览器会话取 Agent 实例；多人并发时对话历史各自独立、互不污染。"""
+    sid = _session_id()
+    with _AGENTS_LOCK:
+        agent = _AGENTS.get(sid)
+        if agent is None:
+            kg, retriever = _shared_knowledge()
+            agent = MaintAgent(kg=kg, retriever=retriever)
+            _AGENTS[sid] = agent
+            while len(_AGENTS) > _AGENTS_MAX:   # 淘汰最早创建的会话
+                _AGENTS.pop(next(iter(_AGENTS)))
+        return agent
 
 
 # ---------- 页面 ----------
@@ -212,9 +245,9 @@ def chat():
 
 @app.post("/api/reset")
 def reset():
-    """清空会话历史，恢复初始状态（演示重跑用）。"""
-    global _agent
-    _agent = None
+    """清空当前浏览器会话的对话历史，恢复初始状态（演示重跑用）。"""
+    with _AGENTS_LOCK:
+        _AGENTS.pop(_session_id(), None)
     return jsonify({"ok": True})
 
 
