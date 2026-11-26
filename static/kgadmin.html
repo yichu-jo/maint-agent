@@ -286,17 +286,29 @@ async function pollKg() {
     const v = kg.meta.version;
     if (_kgVer && v !== _kgVer) {
       await loadKg();
-      const el = $("kg-ver");
-      if (el) {
-        el.style.color = "var(--warn)";
-        setTimeout(() => { el.style.color = ""; }, 5000);
-      }
+      showToast(`🔄 图谱已自动更新至 v${v}（知识回流自动入库）`, v);
     }
     _kgVer = v;
   } catch (e) { /* 忽略 */ }
   _kgPollBusy = false;
 }
 setInterval(pollKg, 8000);
+
+function showToast(msg, ver) {
+  let el = document.getElementById("kg-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "kg-toast";
+    el.style.cssText = "position:fixed;top:16px;right:20px;z-index:999;background:var(--brand);color:#fff;"
+      + "padding:12px 18px;border-radius:10px;font-size:13px;line-height:1.6;opacity:0;transition:opacity .4s;"
+      + "box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none;max-width:340px;";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = "1";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.opacity = "0"; }, 8000);
+}
 
 function switchKgTab(btn, name) {
   btn.parentElement.querySelectorAll("button").forEach(b => b.classList.remove("active"));
