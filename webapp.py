@@ -21,7 +21,7 @@ from flask import Flask, jsonify, redirect, request, send_from_directory, sessio
 sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
-from kg_review import _read_queue, _write_queue, approve, ensure_draft  # noqa: E402
+from kg_review import _is_stale, _read_queue, _write_queue, approve, ensure_draft  # noqa: E402
 from steps import build_step  # noqa: E402
 from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
 from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
@@ -364,7 +364,25 @@ def predict():
 @app.get("/api/pending")
 def pending():
     """知识回流待审核队列（含已审核），前端展示闭环状态。"""
-    return jsonify(list(reversed(_read_queue())))
+    items = list(reversed(_read_queue()))
+    # 自愈：容器休眠/重启导致草案线程死亡、状态卡在"正在抽取"的记录，后台重建
+    for it in items:
+        if _is_stale(it) and it["record_id"] not in _DRAFT_RETRYING:
+            _DRAFT_RETRYING.add(it["record_id"])
+            threading.Thread(target=_draft_retry, args=(it["record_id"],), daemon=True).start()
+    return jsonify(items)
+
+
+_DRAFT_RETRYING = set()   # 正在重建草案的记录 ID，防止每次刷新重复起线程
+
+
+def _draft_retry(record_id: str):
+    try:
+        ensure_draft(record_id)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        _DRAFT_RETRYING.discard(record_id)
 
 
 @app.post("/api/pending/draft")

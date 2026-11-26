@@ -15,6 +15,7 @@ import re
 import sys
 import threading
 from pathlib import Path
+from time import time
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -27,6 +28,21 @@ STATUS_DRAFTING = "AI 正在抽取图谱草案，待人工审核后并入故障�
 STATUS_DRAFT_FAILED = "AI 草案生成失败，待人工审核后并入故障树图谱"
 
 _QUEUE_LOCK = threading.Lock()   # 队列文件读写互斥（后台草案线程 vs 管理员操作）
+DRAFT_STALE_SEC = 120            # 抽取中超过该时长视为线程已死（容器休眠/重启残留）
+
+
+def _stamp(it: dict) -> None:
+    """状态变更时间戳，用于识别卡死的抽取任务。"""
+    it["updated_at"] = round(time(), 1)
+
+
+def _is_stale(it: dict) -> bool:
+    if "正在抽取" not in (it.get("status") or ""):
+        return False
+    try:
+        return time() - float(it.get("updated_at", 0)) > DRAFT_STALE_SEC
+    except (TypeError, ValueError):
+        return True   # 无时间戳的旧数据一律视为残留
 
 
 def _read_queue() -> list[dict]:
@@ -66,6 +82,7 @@ def _set_status(record_id: str, status: str) -> bool:
         for it in items:
             if it["record_id"] == record_id:
                 it["status"] = status
+                _stamp(it)
                 hit = True
         if hit:
             _write_queue(items)
@@ -166,7 +183,10 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
             return target
         if target.get("draft") and not force:
             return target
+        if not force and target.get("status") == STATUS_DRAFTING and not _is_stale(target):
+            return target   # 另一个线程正在抽取，不重复发起
         target["status"] = STATUS_DRAFTING
+        _stamp(target)
         _write_queue(items)
     try:
         draft = build_draft(target)
@@ -177,6 +197,7 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
                 if it["record_id"] == record_id:
                     it["status"] = STATUS_DRAFT_FAILED
                     it["draft_error"] = str(e)[:200]
+                    _stamp(it)
             _write_queue(items)
         return next((it for it in _read_queue() if it["record_id"] == record_id), None)
     with _QUEUE_LOCK:
@@ -187,6 +208,7 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
                 it["draft_status"] = "done"
                 it.pop("draft_error", None)
                 it["status"] = STATUS_PENDING
+                _stamp(it)
         _write_queue(items)
     return next((it for it in _read_queue() if it["record_id"] == record_id), None)
 

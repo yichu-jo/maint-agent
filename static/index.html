@@ -804,8 +804,8 @@ function renderPending(pending) {
   html += pend.length ? pend.map(p => {
     const st = p.status || "";
     let draftHtml = "";
-    if (st.includes("抽取中")) {
-      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜正在把维修记录抽取为结构化图谱草案…</div>`;
+    if (st.includes("正在抽取")) {
+      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜正在把维修记录抽取为结构化图谱草案…<button class="del-btn" style="margin-left:8px" onclick="regenDraft('${p.record_id}')">重新抽取</button></div>`;
     } else if (p.draft) {
       const d = p.draft;
       draftHtml = `<div class="kg-draft">
@@ -841,7 +841,7 @@ function renderPending(pending) {
       <div class="kv">${p.device}｜${escapeHtml(p.fault)}<br>根因：${escapeHtml(p.root_cause)}</div></div>`).join("")
     : '<div class="empty">暂无已归档案例</div>';
   el.innerHTML = html;
-  if (pending.some(p => (p.status || "").includes("抽取中"))) setTimeout(refreshPanel, 5000);
+  if (pending.some(p => (p.status || "").includes("正在抽取"))) setTimeout(refreshPanel, 5000);
 }
 
 function regenDraft(rid) {
