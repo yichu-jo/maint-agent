@@ -120,6 +120,25 @@ class FaultTree:
         self.faults[fault_id]["causes"].append(cid)
         return cid
 
+    def add_fault(self, fault_id: str, name: str, device: str,
+                  alarm_codes: list[str] | None = None, phenomenon: str = "",
+                  severity: str = "中", risk_note: str = "", source: str = "") -> str:
+        """新增故障节点（知识回流 AI 预审核用；内存操作，需显式 save）。已存在时直接返回原 ID。"""
+        if fault_id in self.faults:
+            return fault_id
+        if source:
+            risk_note = (risk_note + "；" if risk_note else "") + f"来源：知识回流案例（{source}），经人工审核并入"
+        self.faults[fault_id] = {
+            "name": name,
+            "device": device,
+            "alarm_codes": alarm_codes or [],
+            "phenomenon": phenomenon,
+            "severity": severity,
+            "risk_note": risk_note,
+            "causes": [],
+        }
+        return fault_id
+
     def save(self, path: Path | None = None):
         """写回图谱文件，版本号自动 +0.1。"""
         path = path or KG_PATH
@@ -128,6 +147,15 @@ class FaultTree:
         self.data["meta"]["version"] = f"{major}.{int(minor) + 1}"
         with open(path, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
+
+    def reload(self, path: Path | None = None):
+        """从磁盘重新加载（kg_review 审核并入后调用，保证所有会话立即可见新知识）。"""
+        path = path or KG_PATH
+        with open(path, "r", encoding="utf-8") as f:
+            self.data = json.load(f)
+        self.faults = self.data["faults"]
+        self.causes = self.data["causes"]
+        self.parts = self.data["parts"]
 
     def list_faults(self) -> list[dict]:
         return [

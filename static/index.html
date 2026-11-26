@@ -46,6 +46,8 @@ main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-h
 .inputbar .mic.on { color: #fff; background: var(--brand); border-color: var(--brand); }
 .approve-btn { font-size: 12px; color: #fff; background: var(--brand2); border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
 .approve-btn:hover { opacity: 0.9; }
+.kg-draft { margin-top: 8px; background: var(--bg); border: 1px dashed var(--brand); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; line-height: 1.7; }
+.kg-draft-head { display: flex; justify-content: space-between; align-items: center; color: var(--brand2); margin-bottom: 6px; }
 .typing { color: var(--muted); font-size: 12px; padding: 4px 14px; display: none; }
 .suggestions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 10px; }
 .suggestions button { font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
@@ -797,9 +799,26 @@ function renderPending(pending) {
   const el = $("tab3");
   const pend = pending.filter(p => p.status.includes("待人工审核") && devMatch(p.device));
   const merged = pending.filter(p => !p.status.includes("待人工审核") && devMatch(p.device));
-  let html = `<div class="kv" style="margin-bottom:10px">维修确认或对话报修后自动进入本队列，管理员审核通过即沉淀为图谱新知识——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
+  let html = `<div class="kv" style="margin-bottom:10px">维修确认或对话报修后自动进入本队列，<b style="color:var(--brand2)">AI 预审核自动抽取结构化图谱草案</b>，管理员确认后沉淀为图谱新知识——<b style="color:var(--brand2)">系统越用越懂本厂设备</b>。</div>`;
   html += `<h3 style="font-size:13px;color:var(--warn);margin-bottom:10px">待人工审核（${pend.length}）</h3>`;
-  html += pend.length ? pend.map(p => `
+  html += pend.length ? pend.map(p => {
+    const st = p.status || "";
+    let draftHtml = "";
+    if (st.includes("抽取中")) {
+      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜正在把维修记录抽取为结构化图谱草案…</div>`;
+    } else if (p.draft) {
+      const d = p.draft;
+      draftHtml = `<div class="kg-draft">
+        <div class="kg-draft-head"><b>🤖 AI 预审核草案</b><span class="tag">置信度 ${escapeHtml(d.confidence)}</span></div>
+        <div class="kv">目标故障：${d.fault_id === "NEW" ? "🆕 新建「" + escapeHtml(d.fault_name || "") + "」" : escapeHtml(d.fault_id) + "（并入已有故障）"}<br>
+        诱因：${escapeHtml(d.cause_name)}｜成本 ${escapeHtml(d.cost)}｜风险 ${escapeHtml(d.risk)}｜先验概率 ${d.prob}<br>
+        排查步骤：${(d.check_steps || []).map((s, i) => `<br>&nbsp;&nbsp;${i + 1}. ${escapeHtml(s)}`).join("")}
+        ${d.tags && d.tags.length ? `<br>标签：${d.tags.map(escapeHtml).join("、")}` : ""}</div>
+        <div style="margin-top:6px"><button class="del-btn" onclick="regenDraft('${p.record_id}')">↻ 重新抽取</button></div></div>`;
+    } else if (st.includes("草案生成失败")) {
+      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜草案生成失败（${escapeHtml(p.draft_error || "模型调用异常")}）<button class="del-btn" style="margin-left:8px" onclick="regenDraft('${p.record_id}')">重新抽取</button></div>`;
+    }
+    return `
     <div class="row-card"><div class="head"><b>${p.record_id}</b>
         <span style="display:flex;align-items:center;gap:6px">
           <span class="pill mid">${p.status}</span>
@@ -807,7 +826,9 @@ function renderPending(pending) {
         </span>
       </div>
       <div class="kv">${p.device}｜${escapeHtml(p.fault)}${p.source ? "｜" + p.source : ""}<br>根因：${escapeHtml(p.root_cause)}<br>处置：${escapeHtml(p.action)}</div>
-      <div style="margin-top:8px"><button class="approve-btn" onclick="approveCase('${p.record_id}')">✓ 审核通过，并入故障树图谱</button></div></div>`).join("")
+      ${draftHtml}
+      <div style="margin-top:8px"><button class="approve-btn" onclick="approveCase('${p.record_id}')">✓ 审核通过，并入故障树图谱</button></div></div>`;
+  }).join("")
     : '<div class="empty">队列为空，维修确认或对话报修后自动进入</div>';
   html += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">已并入图谱 / 已驳回（${merged.length}）</h3>`;
   html += merged.length ? merged.map(p => `
@@ -820,6 +841,16 @@ function renderPending(pending) {
       <div class="kv">${p.device}｜${escapeHtml(p.fault)}<br>根因：${escapeHtml(p.root_cause)}</div></div>`).join("")
     : '<div class="empty">暂无已归档案例</div>';
   el.innerHTML = html;
+  if (pending.some(p => (p.status || "").includes("抽取中"))) setTimeout(refreshPanel, 5000);
+}
+
+function regenDraft(rid) {
+  fetch("/api/pending/draft", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ record_id: rid, force: true }),
+  }).then(r => r.json()).then(() => refreshPanel())
+    .catch(() => alert("请求失败，请检查服务"));
 }
 
 function approveCase(rid) {

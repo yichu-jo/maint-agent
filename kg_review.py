@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """知识回流审核台：把"待审核队列"里的维修案例并入故障树图谱。
 
-闭环最后一环：维修入库 -> pending_kg_review.jsonl ->（本工具人工审核）-> 图谱新知识。
+闭环最后一环：维修入库 -> pending_kg_review.jsonl -> AI 预审核生成结构化草案
+->（管理员确认，可按草案字段修订）-> 图谱新知识。
 
 用法：
     python kg_review.py list                 # 查看待审核案例
@@ -10,7 +11,9 @@
     python kg_review.py demo                 # 演示模式：自动审核第一条演示案例
 """
 import json
+import re
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -20,6 +23,10 @@ from tools import PENDING_REVIEW  # noqa: E402
 
 STATUS_PENDING = "待人工审核后并入故障树图谱"
 STATUS_MERGED = "已审核通过并入图谱"
+STATUS_DRAFTING = "AI 正在抽取图谱草案，待人工审核后并入故障树图谱"
+STATUS_DRAFT_FAILED = "AI 草案生成失败，待人工审核后并入故障树图谱"
+
+_QUEUE_LOCK = threading.Lock()   # 队列文件读写互斥（后台草案线程 vs 管理员操作）
 
 
 def _read_queue() -> list[dict]:
@@ -53,19 +60,139 @@ def list_pending() -> str:
 
 
 def _set_status(record_id: str, status: str) -> bool:
-    items = _read_queue()
-    hit = False
-    for it in items:
-        if it["record_id"] == record_id:
-            it["status"] = status
-            hit = True
-    if hit:
+    with _QUEUE_LOCK:
+        items = _read_queue()
+        hit = False
+        for it in items:
+            if it["record_id"] == record_id:
+                it["status"] = status
+                hit = True
+        if hit:
+            _write_queue(items)
+        return hit
+
+
+# ---------- AI 预审核：结构化草案抽取 ----------
+
+DRAFT_SYSTEM = """你是数控机床维保知识工程师。任务：把一条现场维修记录抽取为故障树知识图谱的结构化草案（AI 预审核），供管理员确认后并入图谱。
+规则：
+1. 只依据维修记录内容抽取，不编造未提及的信息；记录未提及的字段取最保守的值。
+2. 目标故障：优先从【已有故障】中按设备型号与故障类型选择 fault_id 并入；确实都不匹配才选 "NEW"，并给出 fault_name。
+3. check_steps 是给维修师傅的操作步骤：由简到繁、每步一个动作、说车间师傅能听懂的话，必须从处置动作整理而来，不得虚构检测手段。
+4. prob 是该诱因引发该故障的先验概率（0~1 小数），按处置动作与故障现象的对应强度保守估计。
+只输出 JSON，不要输出其他文字。"""
+
+
+def _client():
+    from openai import OpenAI
+    from agent import _load_api_key
+    key = _load_api_key()
+    if not key:
+        raise RuntimeError("未配置 DEEPSEEK_API_KEY，无法生成 AI 草案")
+    return OpenAI(api_key=key, base_url="https://api.deepseek.com")
+
+
+def _extract_json(text: str) -> dict:
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```(?:json)?\s*", "", t)
+        t = re.sub(r"\s*```$", "", t)
+    return json.loads(t)
+
+
+def build_draft(record: dict) -> dict:
+    """调用大模型把维修记录抽取为图谱草案，并做字段归一化校验。"""
+    kg = FaultTree()
+    overview = "；".join(
+        f"{f['id']}（{f['name']}，报警码 {'/'.join(f['alarm_codes'])}）"
+        for f in kg.list_faults()
+    )
+    user = (
+        f"【维修记录】\n设备：{record.get('device', '')}\n"
+        f"故障描述：{record.get('fault', '')}\n"
+        f"根因：{record.get('root_cause', '')}\n"
+        f"处置动作：{record.get('action', '')}\n\n"
+        f"【已有故障】\n{overview}\n\n"
+        "请输出 JSON，字段：fault_id（已有故障ID 或 NEW）、fault_name（仅 NEW 时）、"
+        "alarm_codes（字符串数组）、cause_name、check_steps（字符串数组）、"
+        "cost（低/中/高）、risk（低/中/高）、prob（0~1 小数）、tags（字符串数组）、"
+        "confidence（高/中/低）"
+    )
+    last_err: Exception | None = None
+    for attempt in range(2):
+        try:
+            resp = _client().chat.completions.create(
+                model="deepseek-chat",
+                messages=[{"role": "system", "content": DRAFT_SYSTEM},
+                          {"role": "user", "content": user}],
+                temperature=0,
+                response_format={"type": "json_object"},
+                timeout=60,
+            )
+            data = _extract_json(resp.choices[0].message.content)
+            break
+        except Exception as e:  # noqa: BLE001 - 网络/解析失败统一重试一次
+            last_err = e
+    else:
+        raise RuntimeError(f"草案抽取失败：{last_err}")
+
+    # ---- 字段归一化（模型输出不可直接信任） ----
+    d: dict = data if isinstance(data, dict) else {}
+    fid = str(d.get("fault_id") or "NEW").strip()
+    d["fault_id"] = fid if (fid != "NEW" and fid in kg.faults) else "NEW"
+    if d["fault_id"] == "NEW":
+        d["fault_name"] = str(d.get("fault_name") or record.get("fault") or "").strip()[:30] or "回流新故障"
+    d["alarm_codes"] = list(dict.fromkeys(str(c).strip()[:20] for c in (d.get("alarm_codes") or []) if str(c).strip()))[:10]
+    d["cause_name"] = str(d.get("cause_name") or record.get("root_cause") or "").strip()[:60] or "现场处置案例"
+    steps = [str(s).strip()[:120] for s in (d.get("check_steps") or []) if str(s).strip()][:8]
+    d["check_steps"] = steps or [record.get("action", "") or "按现场处置记录执行"]
+    d["cost"] = d.get("cost") if d.get("cost") in ("低", "中", "高") else "中"
+    d["risk"] = d.get("risk") if d.get("risk") in ("低", "中", "高") else "中"
+    try:
+        d["prob"] = round(max(0.02, min(0.8, float(d.get("prob", 0.1)))), 2)
+    except (TypeError, ValueError):
+        d["prob"] = 0.10
+    d["tags"] = [str(t).strip()[:20] for t in (d.get("tags") or []) if str(t).strip()][:6]
+    d["confidence"] = d.get("confidence") if d.get("confidence") in ("高", "中", "低") else "中"
+    return d
+
+
+def ensure_draft(record_id: str, force: bool = False) -> dict | None:
+    """为回流案例生成 AI 草案（已有草案且非强制时直接返回）。失败置失败状态，不抛出。"""
+    with _QUEUE_LOCK:
+        items = _read_queue()
+        target = next((it for it in items if it["record_id"] == record_id), None)
+        if target is None or target.get("status") == STATUS_MERGED:
+            return target
+        if target.get("draft") and not force:
+            return target
+        target["status"] = STATUS_DRAFTING
         _write_queue(items)
-    return hit
+    try:
+        draft = build_draft(target)
+    except Exception as e:  # noqa: BLE001 - 草案失败降级为人工审核，不阻塞闭环
+        with _QUEUE_LOCK:
+            items = _read_queue()
+            for it in items:
+                if it["record_id"] == record_id:
+                    it["status"] = STATUS_DRAFT_FAILED
+                    it["draft_error"] = str(e)[:200]
+            _write_queue(items)
+        return next((it for it in _read_queue() if it["record_id"] == record_id), None)
+    with _QUEUE_LOCK:
+        items = _read_queue()
+        for it in items:
+            if it["record_id"] == record_id:
+                it["draft"] = draft
+                it["draft_status"] = "done"
+                it.pop("draft_error", None)
+                it["status"] = STATUS_PENDING
+        _write_queue(items)
+    return next((it for it in _read_queue() if it["record_id"] == record_id), None)
 
 
-def approve(record_id: str, fault_id: str = "F_SERVO_OVERLOAD") -> str:
-    """审核通过：案例根因并入故障树，成为新诱因节点（同名去重）。"""
+def approve(record_id: str, fault_id: str | None = None) -> str:
+    """审核通过：优先按 AI 草案并入（目标故障/诱因/步骤/成本/风险/概率），无草案按原逻辑降级。"""
     items = _read_queue()
     target = next((it for it in items if it["record_id"] == record_id), None)
     if not target:
@@ -73,13 +200,39 @@ def approve(record_id: str, fault_id: str = "F_SERVO_OVERLOAD") -> str:
     if target.get("status") == STATUS_MERGED:
         return f"记录 {record_id} 已并入图谱，无需重复审核。"
 
+    draft = target.get("draft") or {}
     kg = FaultTree()
-    steps = [s.strip() for s in target["action"].replace("；", "；\n").split("\n") if s.strip()]
-    cid = kg.add_cause(fault_id, name=target["root_cause"], check_steps=steps, source=record_id)
+    fid = (fault_id or draft.get("fault_id") or "F_SERVO_OVERLOAD").strip()
+    if fid == "NEW":
+        n = len([f for f in kg.faults if f.startswith("F_REFLOW")]) + 1
+        fid = kg.add_fault(
+            f"F_REFLOW_{n:03d}",
+            name=draft.get("fault_name") or target["fault"],
+            device=target.get("device", ""),
+            alarm_codes=draft.get("alarm_codes") or [],
+            phenomenon=target.get("fault", ""),
+            risk_note=f"AI 预审核草案，置信度 {draft.get('confidence', '中')}",
+            source=record_id,
+        )
+    if fid not in kg.faults:
+        fid = "F_SERVO_OVERLOAD"   # 草案目标故障已被删除等异常时兜底
+    steps = draft.get("check_steps") or [
+        s.strip() for s in target["action"].replace("；", "；\n").split("\n") if s.strip()
+    ]
+    cid = kg.add_cause(
+        fid,
+        name=draft.get("cause_name") or target["root_cause"],
+        check_steps=steps,
+        cost=draft.get("cost", "中"),
+        risk=draft.get("risk", "中"),
+        prob=float(draft.get("prob") or 0.10),
+        source=record_id,
+    )
     kg.save()
     _set_status(record_id, STATUS_MERGED)
+    extra = f"，AI 草案置信度 {draft.get('confidence', '中')}" if draft else ""
     return (
-        f"已并入图谱：{record_id} -> {fault_id} / {cid}\n"
+        f"已并入图谱：{record_id} -> {fid} / {cid}{extra}\n"
         f"图谱版本升至 {FaultTree().data['meta']['version']}，"
         f"该故障的诱因排查链路已实时更新。"
     )

@@ -21,7 +21,7 @@ from flask import Flask, jsonify, redirect, request, send_from_directory, sessio
 sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
-from kg_review import _read_queue, _write_queue, approve  # noqa: E402
+from kg_review import _read_queue, _write_queue, approve, ensure_draft  # noqa: E402
 from steps import build_step  # noqa: E402
 from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
 from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
@@ -250,11 +250,22 @@ def chat():
     except Exception as e:  # noqa: BLE001 - 演示环境下把异常转成可读回复
         return jsonify({"error": f"调用失败：{e}"}), 500
     sync = _sync_conversation(message, reply, agent)
+    kg_id = sync.get("kg_id")
+    if kg_id:   # AI 预审核：后台为回流案例生成结构化图谱草案，不阻塞对话
+        threading.Thread(target=_draft_worker, args=(kg_id,), daemon=True).start()
     step = build_step(reply, getattr(agent, "step", None))
     return jsonify({
         "reply": reply, "trace": agent.trace, "sync": sync,
         "step": step, "citations": agent.citations,
     })
+
+
+def _draft_worker(record_id: str):
+    """后台草案线程：失败只标记队列状态，绝不影响对话主流程。"""
+    try:
+        ensure_draft(record_id)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @app.post("/api/reset")
@@ -356,6 +367,20 @@ def pending():
     return jsonify(list(reversed(_read_queue())))
 
 
+@app.post("/api/pending/draft")
+def pending_draft():
+    """AI 预审核：为回流案例生成/重新生成结构化图谱草案。"""
+    data = request.get_json(force=True)
+    rid = (data.get("record_id") or "").strip()
+    force = bool(data.get("force"))
+    if not rid:
+        return jsonify({"error": "缺少 record_id"}), 400
+    rec = ensure_draft(rid, force=force)
+    if rec is None:
+        return jsonify({"error": f"未找到记录 {rid}"}), 404
+    return jsonify(rec)
+
+
 @app.post("/api/pending/delete")
 def pending_delete():
     """从知识回流队列中删除指定案例（不并入图谱）。"""
@@ -377,7 +402,9 @@ def review_approve():
     if not rid:
         return jsonify({"error": "缺少 record_id"}), 400
     try:
-        return jsonify({"message": approve(rid)})
+        msg = approve(rid)
+        _shared_knowledge()[0].reload()   # 审核写入走独立实例，原地刷新共享图谱
+        return jsonify({"message": msg})
     except Exception as e:  # noqa: BLE001
         return jsonify({"error": f"审核并入失败：{e}"}), 500
 
