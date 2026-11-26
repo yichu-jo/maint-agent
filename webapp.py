@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
 from kg_review import _read_queue, _write_queue, approve  # noqa: E402
-from steps import extract_current_step  # noqa: E402
+from steps import build_step  # noqa: E402
 from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
 from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
 
@@ -250,7 +250,7 @@ def chat():
     except Exception as e:  # noqa: BLE001 - 演示环境下把异常转成可读回复
         return jsonify({"error": f"调用失败：{e}"}), 500
     sync = _sync_conversation(message, reply, agent)
-    step = extract_current_step(reply)
+    step = build_step(reply, getattr(agent, "step", None))
     return jsonify({
         "reply": reply, "trace": agent.trace, "sync": sync,
         "step": step, "citations": agent.citations,

@@ -503,7 +503,7 @@ function showVisionCard(data, previewUrl) {
     if (item.description) line += "：" + item.description;
     return line;
   }).join("\n");
-  const notes = [data.note, ...(data.uncertainties || [])].filter(Boolean);
+  const notes = [data.note, ...(data.code_hints || []), ...(data.uncertainties || [])].filter(Boolean);
   $("visionNotes").textContent = notes.join("\n");
   $("visionConfirm").disabled = false;
   $("visionCancel").disabled = false;

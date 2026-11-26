@@ -29,7 +29,7 @@ SYSTEM_PROMPT = """你是"Maint-Agent"，面向中小机加工工厂的设备维
 
 你的工作方式：
 1. 收到故障描述后，先调用 match_fault 识别设备与故障类型，再调用 get_causes 获取故障树排查链路（已按"由简到繁"排序），并调用 search_docs 检索手册与历史维修记录。
-2. 给师傅的排查指引必须按顺序列出步骤，用车间师傅能听懂的通俗语言，一次只让师傅做当前这一步，等他反馈结果再进行下一步。
+2. 给师傅的排查指引必须按顺序列出步骤，用车间师傅能听懂的通俗语言，一次只让师傅做当前这一步，等他反馈结果再进行下一步。每次给出排查步骤时，先调用 submit_step 登记"当前这一步"和对应的风险提醒（只写这一步要做的动作和判定点，不写背景、不写下一步），再用自然语言回复。
 3. 可能涉及更换备件时，调用 query_parts 查库存；故障确认需要正式处理时，调用 create_workorder 生成工单。
 4. 师傅反馈"已修好"后，调用 log_repair 把维修路径入库。
 5. 管理员问统计（本月最高发故障、停机时长等）时，调用 monthly_stats；问"哪些设备该点检/保养了"时，调用 predict_maintenance 给出点检建议，必要时可再调 create_workorder 生成点检工单。
@@ -85,6 +85,29 @@ KG_QUERIES_SCHEMA = [
     },
 ]
 
+# 让模型把"当前这一步"登记成结构化字段，语音播报不再依赖正则解析自由文本
+STEP_TOOL_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "submit_step",
+        "description": "登记当前只让师傅做的这一步检修动作及其风险提醒，供语音播报使用；给出排查步骤时必须在最终回复前调用",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "current_step": {
+                    "type": "string",
+                    "description": "当前这一步要做的动作和关键判定点，车间口语，80字以内；不含背景说明和下一步",
+                },
+                "risk_reminder": {
+                    "type": "string",
+                    "description": "本步骤的安全风险提醒；带电、验电、改参数等高危动作必须写明；确实无风险填“无”",
+                },
+            },
+            "required": ["current_step", "risk_reminder"],
+        },
+    },
+}
+
 
 class MaintAgent:
     def __init__(self, api_key: str | None = None, model: str = "deepseek-chat",
@@ -106,11 +129,20 @@ class MaintAgent:
             "match_fault": self._match_fault,
             "get_causes": self._get_causes,
             "search_docs": self._search_docs,
+            "submit_step": self._submit_step,
         }
-        self.all_schemas = KG_QUERIES_SCHEMA + TOOLS_SCHEMA
+        self.all_schemas = KG_QUERIES_SCHEMA + [STEP_TOOL_SCHEMA] + TOOLS_SCHEMA
         self.trace: list[str] = []   # 工具调用轨迹，供演示展示
+        self.step: dict | None = None  # 模型登记的当前步骤，供语音播报使用
         self.citations: list[dict] = []  # 本轮回复引用的图谱节点与文档原文，供前端溯源展示
         self._cite_keys: set = set()
+
+    def _submit_step(self, current_step: str, risk_reminder: str = "无") -> str:
+        self.step = {
+            "current_step": (current_step or "").strip(),
+            "risk_reminder": (risk_reminder or "").strip(),
+        }
+        return "已登记当前步骤，请继续用师傅能听懂的话给出完整回复。"
 
     # ---------- 本地知识查询 ----------
 
@@ -193,6 +225,7 @@ class MaintAgent:
     def chat(self, user_input: str, max_rounds: int = 8) -> str:
         self.citations = []
         self._cite_keys = set()
+        self.step = None
         self.messages.append({"role": "user", "content": user_input})
         for _ in range(max_rounds):
             resp = self._call_llm()

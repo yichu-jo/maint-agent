@@ -104,6 +104,37 @@ class VisionTests(unittest.TestCase):
         self.assertNotIn("root_cause", result)
         self.assertNotIn("不得进入结果", json.dumps(result, ensure_ascii=False))
 
+    def test_code_hints_flag_near_and_unknown_codes_without_rewriting(self):
+        """码表核对只给提示：识别码原样保留，绝不自动改写。"""
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [
+                {"code": "4B1", "confidence": "high"},
+                {"code": "SP4043", "confidence": "medium"},
+                {"code": "X03", "confidence": "high"},
+            ],
+        })
+        self.assertEqual([item["code"] for item in result["alarm_codes"]], ["4B1", "SP4043", "X03"])
+        hints = result["code_hints"]
+        self.assertEqual(len(hints), 2)
+        self.assertIn("4B1", hints[0])
+        self.assertIn("431", hints[0])
+        self.assertIn("只差一个字符", hints[0])
+        self.assertIn("SP4043", hints[1])
+        self.assertIn("不在本厂报警码表内", hints[1])
+        self.assertNotIn("X03", " ".join(hints))
+
+    def test_code_hints_empty_when_every_code_is_known(self):
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [{"code": "506"}, {"code": "507"}],
+        })
+        self.assertEqual(result["code_hints"], [])
+
+    def test_manual_fallback_carries_empty_code_hints(self):
+        result = vision.normalize_result({"status": "unclear"})
+        self.assertEqual(result["code_hints"], [])
+
     def test_unclear_and_irrelevant_require_manual_entry(self):
         for status in ("unclear", "irrelevant"):
             with self.subTest(status=status):

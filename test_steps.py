@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import unittest
 
-from steps import extract_current_step
+from steps import build_step, extract_current_step
 
 
 class StepExtractTests(unittest.TestCase):
@@ -104,6 +104,34 @@ class StepExtractTests(unittest.TestCase):
         self.assertTrue(result["text"].startswith("先说一句要紧的"))
         self.assertNotIn("为什么先查这个", result["text"])
         self.assertNotIn("；；", result["text"])
+
+    def test_structured_step_wins_over_text_parsing(self):
+        reply = "师傅，X03 是伺服过载，先别急着换大件。"
+        result = build_step(reply, {
+            "current_step": "**断电、验电**后打开电柜，看 X 轴伺服动力线端子。",
+            "risk_reminder": "必须先断总电并用验电笔确认没电再动手。",
+        })
+        self.assertTrue(result["has_step"])
+        self.assertTrue(result["text"].startswith("必须先断总电"))
+        self.assertIn("断电、验电", result["text"])
+        self.assertNotIn("**", result["text"])
+        self.assertNotIn("先别急着换大件", result["text"])
+
+    def test_structured_no_risk_still_keeps_warning_from_reply(self):
+        reply = (
+            "先说一句要紧的：别反复上电试机，容易烧驱动器。\n\n"
+            "第 1 步：打开电柜检查端子。"
+        )
+        result = build_step(reply, {"current_step": "打开电柜检查端子。", "risk_reminder": "无"})
+        self.assertIn("别反复上电试机", result["text"])
+        self.assertTrue(result["text"].startswith("先说一句要紧的"))
+
+    def test_blank_structured_step_falls_back_to_text_parsing(self):
+        reply = "**第 1 步：打开电柜检查端子。**"
+        for structured in (None, {}, {"current_step": "  ", "risk_reminder": "无"}):
+            with self.subTest(structured=structured):
+                result = build_step(reply, structured)
+                self.assertIn("第 1 步", result["text"])
 
 
 if __name__ == "__main__":

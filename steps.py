@@ -238,3 +238,25 @@ def extract_current_step(reply: str) -> dict:
     if len(spoken) > 400:
         spoken = spoken[:400].rstrip("；，, ") + "。"
     return {"text": spoken, "has_step": has_step, "warning": warning}
+
+
+_NO_RISK = ("无", "暂无", "没有", "无风险")
+
+
+def build_step(reply: str, structured: dict | None = None) -> dict:
+    """优先用智能体登记的结构化步骤；没登记时回退到从回复文本提取。"""
+    fallback = extract_current_step(reply)
+    if not isinstance(structured, dict):
+        return fallback
+    current = _clean(structured.get("current_step") or "")
+    if not current:
+        return fallback
+    risk = _clean(structured.get("risk_reminder") or "")
+    if risk in _NO_RISK:
+        risk = ""
+    # 模型说"无风险"但回复里有风险提醒段时，仍以回复为准，安全提醒不丢
+    warning = risk or fallback["warning"]
+    spoken = f"{warning} {current}".strip() if warning else current
+    if len(spoken) > 400:
+        spoken = spoken[:400].rstrip("；，, ") + "。"
+    return {"text": spoken, "has_step": True, "warning": warning}

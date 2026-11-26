@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+from pathlib import Path
 
 from PIL import Image, ImageOps
 
@@ -76,8 +77,66 @@ def manual_result(reason: str, message: str) -> dict:
         "alarm_codes": [],
         "visible_phenomena": [],
         "uncertainties": [],
+        "code_hints": [],
         "needs_user_confirm": True,
     }
+
+
+HANDBOOK_PATH = Path(__file__).parent / "rag" / "corpus" / "manual_alarm_codes.txt"
+FAULT_TREE_PATH = Path(__file__).parent / "kg" / "fault_tree.json"
+_CODE_SHAPE = re.compile(r"[0-9A-Z]{2,8}")
+_code_table: set[str] | None = None
+
+
+def _edit_distance_is_one(a: str, b: str) -> bool:
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, 1):
+        current = [i]
+        for j, char_b in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1,
+                               previous[j - 1] + (char_a != char_b)))
+        previous = current
+    return previous[-1] == 1
+
+
+def alarm_code_table() -> set[str]:
+    """本厂报警码表：报警手册里的数字码 + 故障图谱登记的报警码。只用于核对提示。"""
+    global _code_table
+    if _code_table is not None:
+        return _code_table
+    codes: set[str] = set()
+    try:
+        for line in HANDBOOK_PATH.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("报警"):
+                codes.update(_CODE_SHAPE.findall(line.split("（")[0]))
+        tree = json.loads(FAULT_TREE_PATH.read_text(encoding="utf-8"))
+        for fault in tree["faults"].values():
+            codes.update(c for c in fault.get("alarm_codes", []) if _CODE_SHAPE.fullmatch(c))
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    _code_table = codes
+    return codes
+
+
+def code_hints(codes: list[str]) -> list[str]:
+    """识别码与码表核对的结果提示。识别码原样保留，这里只提示人工核对。"""
+    table = alarm_code_table()
+    if not table:
+        return []
+    hints, unknown = [], []
+    for code in codes:
+        if code in table:
+            continue
+        near = sorted(t for t in table if _edit_distance_is_one(code, t))
+        if near:
+            hints.append(f"报警码 {code} 与码表中的 {'/'.join(near)} 只差一个字符，请对照屏幕确认原始字符")
+        else:
+            unknown.append(code)
+    if unknown:
+        hints.append(f"{'、'.join(unknown)} 不在本厂报警码表内，无法核对，请按屏幕原样确认")
+    return hints
 
 
 def normalize_result(payload: dict) -> dict:
@@ -140,6 +199,7 @@ def normalize_result(payload: dict) -> dict:
         "device": _clean_text(payload.get("device"), 60),
         "device_confidence": _confidence(payload.get("device_confidence")),
         "alarm_codes": alarm_codes,
+        "code_hints": code_hints([item["code"] for item in alarm_codes]),
         "visible_phenomena": phenomena,
         "uncertainties": uncertainties,
         "needs_user_confirm": True,
