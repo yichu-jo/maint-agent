@@ -101,6 +101,46 @@ def _edit_distance_is_one(a: str, b: str) -> bool:
     return previous[-1] == 1
 
 
+# 屏幕/拍照常见易混字符对（按易混程度排序）。依据：七段数码管形态 +
+# 线上实拍误读案例（B→3、O→0、S→5、0→9 均真实发生过），只用于提示核对，不用于改写。
+_CONFUSION_PAIRS = {
+    "0": ("O", "9", "Q", "D"),
+    "O": ("0", "Q", "D"),
+    "Q": ("0", "O"),
+    "D": ("0", "O"),
+    "9": ("0",),
+    "1": ("I", "L", "7"),
+    "I": ("1", "L"),
+    "L": ("1",),
+    "7": ("1",),
+    "2": ("Z",),
+    "Z": ("2",),
+    "5": ("S", "6"),
+    "S": ("5",),
+    "6": ("5", "8", "G"),
+    "8": ("6", "3", "B"),
+    "3": ("8", "B"),
+    "B": ("8", "3"),
+    "G": ("6",),
+}
+
+
+def _diff_positions(a: str, b: str) -> list[tuple[int, str, str]]:
+    return [(i, a[i], b[i]) for i in range(len(a)) if a[i] != b[i]]
+
+
+def _confusion_note(code: str) -> str:
+    """码内易混字符提示片段，如“第 4 位 0 与 O、9 易混”；无可疑字符返回空串。"""
+    notes, seen = [], set()
+    for i, ch in enumerate(code):
+        partners = _CONFUSION_PAIRS.get(ch)
+        if not partners or ch in seen:
+            continue
+        seen.add(ch)
+        notes.append(f"第 {i + 1} 位 {ch} 与 {'、'.join(partners[:3])} 易混")
+    return "；".join(notes[:3])
+
+
 def alarm_code_table() -> set[str]:
     """本厂报警码表：报警手册里的数字码 + 故障图谱登记的报警码。只用于核对提示。"""
     global _code_table
@@ -121,21 +161,45 @@ def alarm_code_table() -> set[str]:
 
 
 def code_hints(codes: list[str]) -> list[str]:
-    """识别码与码表核对的结果提示。识别码原样保留，这里只提示人工核对。"""
+    """识别码与码表核对的结果提示。识别码原样保留，这里只提示人工核对。
+
+    分档：
+    1. 与码表只差一个字符 → 近似提示；
+    2. 同长度、差异位全是易混字符且不超过两位 → 易混近似提示（点名易混位）；
+    3. 码表外 → 提示无法核对，码内含易混字符时点名易混位。
+    """
     table = alarm_code_table()
     if not table:
         return []
-    hints, unknown = [], []
-    for code in codes:
+    hints = []
+    for code in codes[:12]:
         if code in table:
             continue
         near = sorted(t for t in table if _edit_distance_is_one(code, t))
         if near:
             hints.append(f"报警码 {code} 与码表中的 {'/'.join(near)} 只差一个字符，请对照屏幕确认原始字符")
+            continue
+        confusion_target = None
+        for target in sorted(table):
+            if len(target) != len(code):
+                continue
+            diffs = _diff_positions(code, target)
+            if diffs and len(diffs) <= 2 and all(
+                    t_ch in _CONFUSION_PAIRS.get(c_ch, ()) for _, c_ch, t_ch in diffs):
+                confusion_target = (target, diffs)
+                break
+        if confusion_target:
+            target, diffs = confusion_target
+            detail = "、".join(f"第 {i + 1} 位 {c} 与 {t} 易混" for i, c, t in diffs)
+            hints.append(f"报警码 {code} 与码表中的 {target} 高度相似（{detail}），请对照屏幕确认原始字符")
+            continue
+        note = _confusion_note(code)
+        if note:
+            hints.append(f"{code} 不在本厂报警码表内，无法核对；{note}，请对照屏幕确认")
         else:
-            unknown.append(code)
-    if unknown:
-        hints.append(f"{'、'.join(unknown)} 不在本厂报警码表内，无法核对，请按屏幕原样确认")
+            hints.append(f"{code} 不在本厂报警码表内，无法核对，请按屏幕原样确认")
+    if len(codes) > 12:
+        hints.append(f"另有 {len(codes) - 12} 个报警码未列出，请一并核对")
     return hints
 
 

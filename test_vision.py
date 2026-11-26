@@ -135,6 +135,61 @@ class VisionTests(unittest.TestCase):
         result = vision.normalize_result({"status": "unclear"})
         self.assertEqual(result["code_hints"], [])
 
+    def test_single_confusion_misread_is_near_hint(self):
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [{"code": "5O6"}],
+        })
+        hints = result["code_hints"]
+        self.assertEqual(len(hints), 1)
+        self.assertIn("506", hints[0])
+        self.assertIn("只差一个字符", hints[0])
+
+    def test_confusion_tier_flags_multi_position_misreads(self):
+        """多位易混误读（距离 2）也点名码表码与易混位。"""
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [{"code": "SO6"}, {"code": "4B7"}],
+        })
+        hints = result["code_hints"]
+        self.assertEqual(len(hints), 2)
+        self.assertIn("506", hints[0])
+        self.assertIn("高度相似", hints[0])
+        self.assertIn("第 1 位 S 与 5 易混", hints[0])
+        self.assertIn("第 2 位 O 与 0 易混", hints[0])
+        self.assertIn("431", hints[1])
+        self.assertIn("第 2 位 B 与 3 易混", hints[1])
+        self.assertIn("第 3 位 7 与 1 易混", hints[1])
+
+    def test_unknown_code_with_confusable_chars_gets_position_notes(self):
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [{"code": "SP9043"}],
+        })
+        hints = result["code_hints"]
+        self.assertEqual(len(hints), 1)
+        self.assertIn("不在本厂报警码表内", hints[0])
+        self.assertIn("第 3 位 9 与 0 易混", hints[0])
+
+    def test_plain_unknown_code_gets_simple_message(self):
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [{"code": "TY"}],
+        })
+        self.assertEqual(
+            result["code_hints"],
+            ["TY 不在本厂报警码表内，无法核对，请按屏幕原样确认"],
+        )
+
+    def test_hint_list_is_capped(self):
+        result = vision.normalize_result({
+            "status": "ok",
+            "alarm_codes": [{"code": f"T{i}X"} for i in range(13)],
+        })
+        hints = result["code_hints"]
+        self.assertEqual(len(hints), 13)
+        self.assertIn("另有 1 个报警码未列出", hints[-1])
+
     def test_unclear_and_irrelevant_require_manual_entry(self):
         for status in ("unclear", "irrelevant"):
             with self.subTest(status=status):

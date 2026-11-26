@@ -6,6 +6,7 @@
           再按先验概率），沿链路取备件信息。
 """
 import json
+import re
 from pathlib import Path
 
 KG_PATH = Path(__file__).parent / "fault_tree.json"
@@ -28,11 +29,14 @@ class FaultTree:
         """根据报警码或故障关键词匹配故障节点。
 
         优先匹配报警码（强证据），其次按名称/现象关键词包含匹配。
+        ASCII 报警码按独立边界匹配（431 不命中 4312、751 不命中 A751B），
+        中文关键词保持包含匹配，大小写不敏感。
         """
-        # 1) 报警码匹配：提取文本中的数字或 X03 形式代码
+        text = text or ""
+        # 1) 报警码匹配：按词边界精确匹配，避免长编号里的子串误命中
         for fid, fault in self.faults.items():
             for code in fault["alarm_codes"]:
-                if code in text:
+                if re.search(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])", text, re.I):
                     return {"id": fid, **fault}
 
         # 2) 名称/现象关键词匹配（粗词完整命中 + 字符二元组滑窗命中，合计

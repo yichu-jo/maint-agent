@@ -1,0 +1,219 @@
+{
+  "generated_at": "2026-11-26 19:37",
+  "code_table": [
+    "431",
+    "432",
+    "506",
+    "507",
+    "751",
+    "752",
+    "X03"
+  ],
+  "metrics": {
+    "cases": 19,
+    "table_coverage": 0.632,
+    "near_hit_rate": 1.0,
+    "confusion_note_recall": 1.0,
+    "false_hint_count": 0,
+    "ok_rate": 1.0
+  },
+  "cases": [
+    {
+      "read": "4B1",
+      "true": "431",
+      "expect": "near",
+      "got": "near",
+      "ok": true,
+      "source": "实拍：3 误读为 B",
+      "hints": [
+        "报警码 4B1 与码表中的 431 只差一个字符，请对照屏幕确认原始字符"
+      ]
+    },
+    {
+      "read": "5O6",
+      "true": "506",
+      "expect": "near",
+      "got": "near",
+      "ok": true,
+      "source": "实拍：0 误读为 O",
+      "hints": [
+        "报警码 5O6 与码表中的 506 只差一个字符，请对照屏幕确认原始字符"
+      ]
+    },
+    {
+      "read": "7S1",
+      "true": "751",
+      "expect": "near",
+      "got": "near",
+      "ok": true,
+      "source": "实拍：5 误读为 S",
+      "hints": [
+        "报警码 7S1 与码表中的 751 只差一个字符，请对照屏幕确认原始字符"
+      ]
+    },
+    {
+      "read": "SP9043",
+      "true": "SP4043",
+      "expect": "unknown_confusion",
+      "got": "unknown_confusion",
+      "ok": true,
+      "source": "实拍：0 误读为 9（FANUC 屏）",
+      "hints": [
+        "SP9043 不在本厂报警码表内，无法核对；第 1 位 S 与 5 易混；第 3 位 9 与 0 易混；第 4 位 0 与 O、9、Q 易混，请对照屏幕确认"
+      ]
+    },
+    {
+      "read": "DS9010",
+      "true": "DS0610",
+      "expect": "unknown_confusion",
+      "got": "unknown_confusion",
+      "ok": true,
+      "source": "实拍：0 误读为 9（FANUC 屏）",
+      "hints": [
+        "DS9010 不在本厂报警码表内，无法核对；第 1 位 D 与 0、O 易混；第 2 位 S 与 5 易混；第 3 位 9 与 0 易混，请对照屏幕确认"
+      ]
+    },
+    {
+      "read": "SP4043",
+      "true": "SP4043",
+      "expect": "unknown_confusion",
+      "got": "unknown_confusion",
+      "ok": true,
+      "source": "实拍：读对但码表外",
+      "hints": [
+        "SP4043 不在本厂报警码表内，无法核对；第 1 位 S 与 5 易混；第 4 位 0 与 O、9、Q 易混；第 6 位 3 与 8、B 易混，请对照屏幕确认"
+      ]
+    },
+    {
+      "read": "EX1049",
+      "true": "EX1049",
+      "expect": "unknown_confusion",
+      "got": "unknown_confusion",
+      "ok": true,
+      "source": "实拍：读对但码表外",
+      "hints": [
+        "EX1049 不在本厂报警码表内，无法核对；第 3 位 1 与 I、L、7 易混；第 4 位 0 与 O、9、Q 易混；第 6 位 9 与 0 易混，请对照屏幕确认"
+      ]
+    },
+    {
+      "read": "DS0610",
+      "true": "DS0610",
+      "expect": "unknown_confusion",
+      "got": "unknown_confusion",
+      "ok": true,
+      "source": "实拍：读对但码表外",
+      "hints": [
+        "DS0610 不在本厂报警码表内，无法核对；第 1 位 D 与 0、O 易混；第 2 位 S 与 5 易混；第 3 位 0 与 O、9、Q 易混，请对照屏幕确认"
+      ]
+    },
+    {
+      "read": "SM9443",
+      "true": "SM9443",
+      "expect": "unknown_confusion",
+      "got": "unknown_confusion",
+      "ok": true,
+      "source": "合成：含 9（与 0 易混）",
+      "hints": [
+        "SM9443 不在本厂报警码表内，无法核对；第 1 位 S 与 5 易混；第 3 位 9 与 0 易混；第 6 位 3 与 8、B 易混，请对照屏幕确认"
+      ]
+    },
+    {
+      "read": "SO6",
+      "true": "506",
+      "expect": "confusion",
+      "got": "confusion",
+      "ok": true,
+      "source": "合成：S→5 且 O→0",
+      "hints": [
+        "报警码 SO6 与码表中的 506 高度相似（第 1 位 S 与 5 易混、第 2 位 O 与 0 易混），请对照屏幕确认原始字符"
+      ]
+    },
+    {
+      "read": "4B7",
+      "true": "431",
+      "expect": "confusion",
+      "got": "confusion",
+      "ok": true,
+      "source": "合成：B→3 且 7→1",
+      "hints": [
+        "报警码 4B7 与码表中的 431 高度相似（第 2 位 B 与 3 易混、第 3 位 7 与 1 易混），请对照屏幕确认原始字符"
+      ]
+    },
+    {
+      "read": "X03",
+      "true": "X03",
+      "expect": "exact",
+      "got": "exact",
+      "ok": true,
+      "source": "码表内",
+      "hints": []
+    },
+    {
+      "read": "431",
+      "true": "431",
+      "expect": "exact",
+      "got": "exact",
+      "ok": true,
+      "source": "码表内",
+      "hints": []
+    },
+    {
+      "read": "506",
+      "true": "506",
+      "expect": "exact",
+      "got": "exact",
+      "ok": true,
+      "source": "码表内",
+      "hints": []
+    },
+    {
+      "read": "507",
+      "true": "507",
+      "expect": "exact",
+      "got": "exact",
+      "ok": true,
+      "source": "码表内",
+      "hints": []
+    },
+    {
+      "read": "751",
+      "true": "751",
+      "expect": "exact",
+      "got": "exact",
+      "ok": true,
+      "source": "码表内",
+      "hints": []
+    },
+    {
+      "read": "752",
+      "true": "752",
+      "expect": "exact",
+      "got": "exact",
+      "ok": true,
+      "source": "码表内",
+      "hints": []
+    },
+    {
+      "read": "TY",
+      "true": "TY",
+      "expect": "unknown_plain",
+      "got": "unknown_plain",
+      "ok": true,
+      "source": "合成：无易混字符",
+      "hints": [
+        "TY 不在本厂报警码表内，无法核对，请按屏幕原样确认"
+      ]
+    },
+    {
+      "read": "X0",
+      "true": "X03",
+      "expect": "near",
+      "got": "near",
+      "ok": true,
+      "source": "合成：漏读一位",
+      "hints": [
+        "报警码 X0 与码表中的 X03 只差一个字符，请对照屏幕确认原始字符"
+      ]
+    }
+  ]
+}
