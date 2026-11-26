@@ -37,15 +37,40 @@ def _clean(text: str) -> str:
     text = re.sub(r"[️‍\U0001F300-\U0001FAFF\U00002600-\U000027BF]", "", text)
     lines = []
     for line in text.splitlines():
-        line = re.sub(r"^\s*[-*•]\s*", "", line).strip()
+        line = re.sub(r"^\s*[-*•>\s]\s*", "", line).strip()
+        line = re.sub(r"^\d+[.、)）]\s+", "", line).strip()
+        line = line.rstrip("：:").strip()
         if not line or not re.search(r"[\w\u4e00-\u9fff]", line):
             continue  # 只剩标点的碎行不播报
-        lines.append(line)
-    out = "；".join(lines)
+        lines.append(line.rstrip("；;，,、").strip())
+    out = ""
+    for line in lines:
+        if not out:
+            out = line
+        elif out.endswith(("。", "！", "？", ".")):
+            out += line
+        else:
+            out += "；" + line
     out = re.sub(r"\s+", " ", out).strip()
     out = re.sub(r"(注意，)\s+", r"\1", out)
     out = re.sub(r"[（(【\[、，,：:\s；]+$", "", out)
     return out
+
+
+def _is_step_heading(block: str) -> bool:
+    """标题式步骤段：整段基本就是"第 N 步"这类小标题，动作正文在下一段。
+
+    智能体新格式会写成 "### 第一步（现在只做这一步）" + 空行 + 正文，
+    标题本身没有动作词，必须单独识别，否则整条步骤会被漏掉。
+    """
+    text = re.sub(r"^[#>*~\s]+", "", block or "").strip()
+    if not text or len(text) > 40:
+        return False
+    for pattern in _STEP_PATTERNS:
+        match = pattern.search(text)
+        if match and match.start() <= 2:
+            return True
+    return False
 
 
 def _has_action(text: str) -> bool:
@@ -94,20 +119,44 @@ def _continuation_only(block: str) -> bool:
     return True
 
 
-def _collect_step(blocks: list[str], index: int) -> list[str]:
-    """步骤正文：步骤段 + 其后的分支条件（短标题段还会带上紧随的动作说明段）。"""
-    parts = [blocks[index]]
-    header_short = len(_clean(blocks[index])) <= 30
+def _is_note_block(block: str) -> bool:
+    """引用块形式的补充说明（如"> 注意：…"），属于步骤的附加信息。"""
+    stripped = (block or "").lstrip()
+    return stripped.startswith(">")
+
+
+def _is_list_block(block: str) -> bool:
+    """清单段：如"具体看两点：" + 编号条目，属于步骤的展开内容。"""
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    if not lines:
+        return False
+    items = 0
+    for line in lines:
+        item = re.sub(r"^[-*•>\s]\s*", "", line)
+        if re.match(r"^[0-9一二三四五六七八九十]+\s*[.、)）]", item) or item[:1] in "（(":
+            items += 1
+            continue
+        if items == 0 and item.endswith(("：", ":")):
+            continue  # 引导句，如"具体看两点："
+        return False
+    return items > 0
+
+
+def _collect_step(blocks: list[str], index: int, heading: bool = False) -> list[int]:
+    """步骤正文下标：步骤段 + 其后的分支条件、清单、补充说明；
+    标题式步骤还要带上紧随的动作正文段。"""
+    parts = [index]
+    take_body = heading or len(_clean(blocks[index])) <= 30
     body_taken = False
     cursor = index + 1
     while cursor < len(blocks):
         block = blocks[cursor]
-        if _continuation_only(block):
-            parts.append(block)
+        if _continuation_only(block) or _is_list_block(block) or _is_note_block(block):
+            parts.append(cursor)
             cursor += 1
             continue
-        if header_short and not body_taken:
-            parts.append(block)
+        if take_body and not body_taken:
+            parts.append(cursor)
             body_taken = True
             cursor += 1
             continue
@@ -115,9 +164,13 @@ def _collect_step(blocks: list[str], index: int) -> list[str]:
     return parts
 
 
-def _fallback_block(blocks: list[str]) -> str:
+def _fallback_block(blocks: list[str], skip: set[int] | None = None) -> str:
     """没有明确步骤标记时，挑动作含量最高的一段（跳过"先做第一步："这类引导句）。"""
-    usable = [b for b in blocks if not any(p.search(_flatten(b)) for p in _STEP_PATTERNS)]
+    skip = skip or set()
+    usable = [b for i, b in enumerate(blocks)
+              if i not in skip
+              and not _is_note_block(b)
+              and not any(p.search(_flatten(b)) for p in _STEP_PATTERNS)]
     if not usable:
         usable = blocks
     best, best_score = usable[0], 0
@@ -131,6 +184,27 @@ def _fallback_block(blocks: list[str]) -> str:
     return best
 
 
+def _find_step(blocks: list[str]) -> tuple[int, bool]:
+    """定位当前步骤段。返回 (段下标, 是否标题式)。
+
+    两种写法都要认：
+    - "第 1 步：断电、验电…" 这类步骤与动作同段；
+    - "### 第一步（现在只做这一步）" 标题独占一段、正文另起一段。
+    """
+    for index, block in enumerate(blocks):
+        if _is_step_block(block):
+            return index, False
+    for index, block in enumerate(blocks):
+        if not _is_step_heading(block):
+            continue
+        if index + 1 >= len(blocks):
+            continue
+        nxt = blocks[index + 1]
+        if _has_action(nxt) or _is_list_block(nxt):
+            return index, True
+    return -1, False
+
+
 def extract_current_step(reply: str) -> dict:
     """返回当前检修步骤的播报文本。
 
@@ -140,25 +214,23 @@ def extract_current_step(reply: str) -> dict:
     if not blocks:
         return {"text": "", "has_step": False, "warning": ""}
 
-    step_index = -1
-    for index, block in enumerate(blocks):
-        if _is_step_block(block):
-            step_index = index
-            break
+    step_index, heading = _find_step(blocks)
+    step_parts = _collect_step(blocks, step_index, heading) if step_index >= 0 else []
+    step_set = set(step_parts)
 
     warning = ""
     for index, block in enumerate(blocks):
-        if index == step_index:
+        if index in step_set:
             continue
         if _has_risk(block):
             warning = _clean(block)
             break
 
     if step_index < 0:
-        spoken = _clean(_fallback_block(blocks))
+        spoken = _clean(_fallback_block(blocks, step_set))
         has_step = False
     else:
-        spoken = _clean("\n".join(_collect_step(blocks, step_index)))
+        spoken = _clean("\n".join(blocks[i] for i in step_parts))
         has_step = True
 
     if warning:

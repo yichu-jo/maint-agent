@@ -78,6 +78,33 @@ class StepExtractTests(unittest.TestCase):
         result = extract_current_step(reply)
         self.assertIn("断电并挂牌", result["text"])
 
+    def test_heading_style_step_body_is_spoken(self):
+        """智能体把步骤写成"### 第一步"小标题、正文另起一段时，正文必须播出来。"""
+        reply = (
+            "先说一句要紧的：别反复上电试机。过载报警状态下硬试，"
+            "可能把小问题烧成驱动器或电机损坏。\n\n"
+            "---\n\n"
+            "### 第一步（现在只做这一步）\n\n"
+            "断电、验电，然后打开电柜，看 X 轴伺服动力线的接线端子。\n\n"
+            "具体看两点：\n"
+            "1. 端子有没有松动（用手轻推一下，看能不能晃动）；\n"
+            "2. 端子有没有发黑、发绿、氧化的痕迹。\n\n"
+            "> 注意：必须先断总电，再用验电笔确认没电再动手。\n\n"
+            "---\n\n"
+            "为什么先查这个：这条排在最前面，成本低、风险低。"
+        )
+        result = extract_current_step(reply)
+        self.assertTrue(result["has_step"])
+        self.assertIn("第一步", result["text"])
+        self.assertIn("断电、验电", result["text"])
+        self.assertIn("打开电柜", result["text"])
+        self.assertIn("端子有没有松动", result["text"])
+        self.assertIn("发黑", result["text"])
+        self.assertIn("别反复上电试机", result["warning"])
+        self.assertTrue(result["text"].startswith("先说一句要紧的"))
+        self.assertNotIn("为什么先查这个", result["text"])
+        self.assertNotIn("；；", result["text"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
