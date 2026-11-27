@@ -10,6 +10,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
+from fsm import StepFSM, build_from_cause
 from kg.graph import FaultTree
 from rag.retriever import BM25Retriever
 from tools import TOOLS_SCHEMA, dispatch
@@ -30,6 +31,7 @@ SYSTEM_PROMPT = """你是"Maint-Agent"，面向中小机加工工厂的设备维
 你的工作方式：
 1. 收到故障描述后，先调用 match_fault 识别设备与故障类型，再调用 get_causes 获取故障树排查链路（已按"由简到繁"排序），并调用 search_docs 检索手册与历史维修记录。
 2. 给师傅的排查指引必须按顺序列出步骤，用车间师傅能听懂的通俗语言，一次只让师傅做当前这一步，等他反馈结果再进行下一步。每次给出排查步骤时，先调用 submit_step 登记"当前这一步"和对应的风险提醒（只写这一步要做的动作和判定点，不写背景、不写下一步），再用自然语言回复。
+2.5 【步骤状态机——必须遵守】开始逐步排查前，必须先调用 start_checklist(fault_id, cause_id) 生成防跳步步骤清单（步骤与图谱排查链路同源）。之后师傅每反馈一步，都要调用 confirm_step（做完了）或 skip_step（申请跳过）更新状态机，再根据返回结果回复：状态机返回"下一步"时按下一步内容指引；返回"【安全拦截】"时，必须把拦截话术原样转达给师傅，绝不顺着跳步意图继续指引，也绝不自行放宽顺序。师傅问进度时调用 step_progress。
 3. 可能涉及更换备件时，调用 query_parts 查库存；故障确认需要正式处理时，调用 create_workorder 生成工单。
 4. 师傅反馈"已修好"后，调用 log_repair 把维修路径入库。
 5. 管理员问统计（本月最高发故障、停机时长等）时，调用 monthly_stats；问"哪些设备该点检/保养了"时，调用 predict_maintenance 给出点检建议，必要时可再调 create_workorder 生成点检工单。
@@ -109,6 +111,62 @@ STEP_TOOL_SCHEMA = {
 }
 
 
+# 排查步骤状态机（FSM）工具：清单生成 / 步骤确认 / 跳步申请 / 进度查询
+FSM_TOOLS_SCHEMA = [
+    {
+        "type": "function",
+        "function": {
+            "name": "start_checklist",
+            "description": "开始逐步排查时必须先调用：按图谱诱因生成防跳步步骤清单（与排查链路同源）",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "fault_id": {"type": "string", "description": "故障节点ID，来自 match_fault"},
+                    "cause_id": {"type": "string", "description": "诱因节点ID（可选，缺省用排序第一的诱因）"},
+                },
+                "required": ["fault_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "confirm_step",
+            "description": "师傅反馈某一步做完了时调用，更新状态机并获取下一步；返回安全拦截时必须原样转达",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "step_no": {"type": "integer", "description": "师傅自报的步骤号；没说就省略"},
+                    "note": {"type": "string", "description": "师傅反馈的现象或结果，可省略"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "skip_step",
+            "description": "师傅想跳过某一步时调用；高危步骤会被状态机直接拒绝",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "step_no": {"type": "integer", "description": "想跳过的步骤号；没说就省略"},
+                    "reason": {"type": "string", "description": "跳过原因"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "step_progress",
+            "description": "查询当前检修步骤清单的进度与各步状态",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+]
+
+
 class MaintAgent:
     def __init__(self, api_key: str | None = None, model: str = "deepseek-chat",
                  kg: "FaultTree | None" = None, retriever: "BM25Retriever | None" = None):
@@ -130,12 +188,85 @@ class MaintAgent:
             "get_causes": self._get_causes,
             "search_docs": self._search_docs,
             "submit_step": self._submit_step,
+            "start_checklist": self._start_checklist,
+            "confirm_step": self._confirm_step,
+            "skip_step": self._skip_step,
+            "step_progress": self._step_progress,
         }
-        self.all_schemas = KG_QUERIES_SCHEMA + [STEP_TOOL_SCHEMA] + TOOLS_SCHEMA
+        self.all_schemas = KG_QUERIES_SCHEMA + [STEP_TOOL_SCHEMA] + FSM_TOOLS_SCHEMA + TOOLS_SCHEMA
         self.trace: list[str] = []   # 工具调用轨迹，供演示展示
         self.step: dict | None = None  # 模型登记的当前步骤，供语音播报使用
         self.citations: list[dict] = []  # 本轮回复引用的图谱节点与文档原文，供前端溯源展示
         self._cite_keys: set = set()
+        # 排查步骤状态机：一次检修任务的防跳步执行记录（会话级，随 Agent 池隔离）
+        self.fsm: "StepFSM | None" = None
+        self._last_cause: dict = {}       # 最近一次 get_causes 的上下文，供状态机兜底构建
+        self.fsm_alert: str | None = None  # 本轮状态机拦截话术（前端强渲染，不依赖模型转述）
+        self.fsm_snapshot: dict | None = None  # 本轮结束时的状态机快照，供前端渲染进度
+
+    # ---------- 排查步骤状态机 ----------
+
+    def _start_checklist(self, fault_id: str, cause_id: str = "") -> str:
+        causes = self.kg.ranked_causes(fault_id)
+        if not causes:
+            return f"图谱中不存在故障 {fault_id}，无法生成步骤清单。"
+        cause = next((c for c in causes if c["id"] == cause_id), None) or causes[0]
+        self.fsm = build_from_cause(fault_id, cause, cause_id=cause["id"])
+        cur = self.fsm.current()
+        self._cite({
+            "kind": "graph",
+            "label": "步骤状态机",
+            "title": f"防跳步清单（{self.fsm.total} 步）",
+            "excerpt": f"来源：{cause['name']}；当前第 {cur['no']} 步：{cur['text']}",
+        })
+        return json_dumps({
+            "ok": True,
+            "total": self.fsm.total,
+            "steps": [f"第 {s['no']} 步：{s['text']}" + (f"（高危：{s['risk']}）" if s["risk"] else "")
+                      for s in self.fsm.steps],
+            "current": f"第 {cur['no']} 步：{cur['text']}",
+            "risk": cur["risk"],
+            "hint": "一次只指引当前这一步；师傅反馈后调用 confirm_step / skip_step 推进状态机。",
+        })
+
+    def _confirm_step(self, step_no: int = 0, note: str = "") -> str:
+        if self.fsm is None:
+            return "尚未建立检修步骤清单。请先调用 start_checklist(fault_id) 生成清单，再确认步骤。"
+        result = self.fsm.confirm(int(step_no) if step_no else None, note)
+        if not result["ok"] and result["kind"] in ("skip_blocked", "high_risk_blocked"):
+            self.fsm_alert = result["message"]
+            return ("【安全拦截】" + result["message"]
+                    + "\n（这是状态机的强制约束，请把拦截话术原样转达给师傅，"
+                      "不要顺着跳步意图继续指引，也不要放宽顺序。）")
+        return json_dumps(self._fsm_result(result))
+
+    def _skip_step(self, step_no: int = 0, reason: str = "") -> str:
+        if self.fsm is None:
+            return "尚未建立检修步骤清单，无需跳过。请先调用 start_checklist。"
+        result = self.fsm.skip(int(step_no) if step_no else None, reason)
+        if not result["ok"] and result["kind"] in ("skip_blocked", "high_risk_blocked"):
+            self.fsm_alert = result["message"]
+            return ("【安全拦截】" + result["message"]
+                    + "\n（这是状态机的强制约束，请把拦截话术原样转达给师傅，"
+                      "不要顺着跳步意图继续指引，也不要放宽顺序。）")
+        return json_dumps(self._fsm_result(result))
+
+    def _fsm_result(self, result: dict) -> dict:
+        cur = result.get("current")
+        return {
+            "ok": result["ok"],
+            "kind": result["kind"],
+            "message": result["message"],
+            "progress": result["progress"],
+            "state": result["state"],
+            "next_step": f"第 {cur['no']} 步：{cur['text']}" if cur else "",
+            "next_risk": (cur or {}).get("risk", ""),
+        }
+
+    def _step_progress(self) -> str:
+        if self.fsm is None:
+            return "当前没有进行中的检修步骤清单。"
+        return json_dumps(self.fsm.snapshot())
 
     def _submit_step(self, current_step: str, risk_reminder: str = "无") -> str:
         self.step = {
@@ -176,6 +307,7 @@ class MaintAgent:
         causes = self.kg.ranked_causes(fault_id)
         if not causes:
             return f"图谱中不存在故障 {fault_id}"
+        self._last_cause = {"fault_id": fault_id, "cause_id": causes[0]["id"]}  # FSM 兜底上下文
         fault_name = self.kg.faults.get(fault_id, {}).get("name", fault_id)
         names = "；".join(f"{c['name']}（成本{c['cost']}）" for c in causes[:4])
         self._cite({
@@ -226,12 +358,18 @@ class MaintAgent:
         self.citations = []
         self._cite_keys = set()
         self.step = None
+        self.fsm_alert = None
         self.messages.append({"role": "user", "content": user_input})
         for _ in range(max_rounds):
             resp = self._call_llm()
             msg = resp.choices[0].message
 
             if not msg.tool_calls:
+                # 维修完成入库后自动关闭步骤状态机，避免残留"进行中"清单
+                if self.fsm and self.fsm.state == "in_progress" and any(
+                        "log_repair" in t for t in self.trace[-10:]):
+                    self.fsm.abort("维修完成，已入库")
+                self.fsm_snapshot = self.fsm.snapshot() if self.fsm else None
                 self.messages.append({"role": "assistant", "content": msg.content})
                 return msg.content
 
@@ -254,6 +392,11 @@ class MaintAgent:
                     "tool_call_id": tc.id,
                     "content": result,
                 })
+        # 维修完成入库后自动关闭步骤状态机，避免残留"进行中"清单
+        if self.fsm and self.fsm.state == "in_progress" and any(
+                "log_repair" in t for t in self.trace[-10:]):
+            self.fsm.abort("维修完成，已入库")
+        self.fsm_snapshot = self.fsm.snapshot() if self.fsm else None
         return "（已达单次任务最大工具调用轮数，请换个问法或直接联系管理员）"
 
 

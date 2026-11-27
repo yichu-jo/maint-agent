@@ -31,6 +31,25 @@ main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-h
 .msg.bot b { color: var(--brand2); }
 .trace { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .trace-label { font-size: 11px; color: var(--brand2); font-weight: 700; letter-spacing: 1px; }
+
+/* ---------- FSM 进度卡与拦截卡 ---------- */
+.fsm-card { align-self: stretch; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-top: 10px; }
+.fsm-head { display: flex; justify-content: space-between; align-items: center; }
+.fsm-title { font-size: 13px; font-weight: 700; color: var(--brand2); letter-spacing: 1px; }
+.fsm-prog { font-size: 12px; color: var(--muted); }
+.fsm-bar { height: 6px; background: var(--panel2); border-radius: 4px; margin: 8px 0; overflow: hidden; }
+.fsm-bar-in { height: 100%; background: var(--brand); border-radius: 4px; transition: width .4s; }
+.fsm-current { font-size: 13px; line-height: 1.7; }
+.fsm-risk { font-size: 12px; color: var(--danger); margin-top: 4px; }
+.fsm-steps { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.fsm-step { font-size: 12px; color: var(--muted); }
+.fsm-step.st-done { color: var(--brand2); }
+.fsm-step.st-current { color: var(--text); font-weight: 700; }
+.fsm-step.st-skipped { color: var(--muted); text-decoration: line-through; opacity: .6; }
+.fsm-hint { font-size: 11px; color: var(--muted); margin-top: 8px; opacity: .8; }
+.msg.fsm-alert { border: 1.5px solid var(--danger); background: rgba(224, 93, 93, .08); }
+.msg.fsm-alert b { color: var(--danger); }
+.msg.fsm-alert div { margin-top: 6px; font-size: 13px; line-height: 1.7; }
 .trace span { font-size: 12px; color: #b9c6d4; background: var(--panel2); border: 1px solid #3a4756; border-radius: 999px; padding: 3px 10px; }
 .trace span.sync { color: #7ee2ae; border-color: var(--brand); background: rgba(46, 168, 108, .14); font-weight: 600; }
 .msg.bot .bot-row { display: flex; align-items: flex-start; gap: 8px; }
@@ -262,6 +281,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
       <div class="vision-actions"><span>确认后才进入报修排查；外观异常不等于根因。</span><button id="visionConfirm" class="vision-confirm" onclick="confirmVision()">确认并发起报修</button></div>
     </div>
     <div class="typing" id="typing">智能体正在排查中，可能需要十几秒…</div>
+    <div class="fsm-card" id="fsm-card" style="display:none"></div>
     <div class="suggestions">
       <button onclick="quick(this)">这台VMC850开机就报伺服过载，X03，主轴转不动，昨天还正常</button>
       <button onclick="quick(this)">报了506润滑压力异常怎么回事</button>
@@ -492,6 +512,43 @@ function addTrace(names, sync) {
   $("messages").scrollTop = $("messages").scrollHeight;
 }
 
+/* ---------- 排查步骤状态机（FSM）：进度卡 + 拦截卡 ---------- */
+
+const FSM_ICON = { done: "✓", current: "▶", pending: "○", skipped: "⊘" };
+
+function renderFsm(fsm) {
+  const card = $("fsm-card");
+  if (!fsm || fsm.state !== "in_progress") { card.style.display = "none"; return; }
+  const cur = fsm.steps.find(s => s.status === "current") || fsm.steps[fsm.cursor] || {};
+  const pct = fsm.total ? Math.round(100 * fsm.steps.filter(s => s.status === "done" || s.status === "skipped").length / fsm.total) : 0;
+  card.style.display = "block";
+  card.innerHTML =
+    "<div class='fsm-head'><span class='fsm-title'>🛡 防跳步清单</span>" +
+    "<span class='fsm-prog'>" + fsm.progress + "</span></div>" +
+    "<div class='fsm-bar'><div class='fsm-bar-in' style='width:" + pct + "%'></div></div>" +
+    "<div class='fsm-current'><b>当前 · 第 " + (cur.no || "-") + " 步：</b>" + escapeHtml(cur.text || "") +
+    (cur.risk ? "<div class='fsm-risk'>⚠ " + escapeHtml(cur.risk) + "</div>" : "") + "</div>" +
+    "<div class='fsm-steps'>" + fsm.steps.map(s =>
+      "<div class='fsm-step st-" + s.status + "'>" + FSM_ICON[s.status] + " 第 " + s.no + " 步 · " + escapeHtml(s.text) + "</div>"
+    ).join("") + "</div>" +
+    "<div class='fsm-hint'>步骤由状态机管控 · 跳步会被拦截 · 高危步骤不可跳过</div>";
+}
+
+function addFsmAlert(message) {
+  const div = document.createElement("div");
+  div.className = "msg bot fsm-alert";
+  div.innerHTML = "<b>🛑 安全拦截 · 步骤状态机</b><div>" + escapeHtml(message) + "</div>";
+  $("messages").appendChild(div);
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+async function loadFsm() {
+  try {
+    const r = await fetch("/api/fsm");
+    renderFsm((await r.json()).fsm);
+  } catch (e) { /* 忽略 */ }
+}
+
 async function send() {
   const input = $("input");
   const text = input.value.trim();
@@ -510,6 +567,7 @@ async function send() {
     $("typing").style.display = "none";
     if (data.error) { addMsg("bot", "⚠ " + data.error); }
     else {
+      if (data.fsm_alert) addFsmAlert(data.fsm_alert);   // 状态机拦截卡（强渲染，不依赖模型转述）
       const step = data.step || {};
       addMsg("bot", data.reply, step.text, data.citations);
       speakStep(step.text);
@@ -518,6 +576,7 @@ async function send() {
         const s = data.sync;
         addTrace(["📥 已同步 · 工单 " + s.wo_no + (s.kg_id ? " · 知识回流 " + s.kg_id : "") + (s.parts && s.parts.length ? " · 备件 " + s.parts.join("/") : "")], true);
       }
+      renderFsm(data.fsm);
       refreshPanel();
     }
   } catch (e) {
@@ -665,6 +724,7 @@ async function resetChat() {
   if (!confirm("清空当前对话历史，恢复初始状态？")) return;
   try { await fetch("/api/reset", { method: "POST" }); } catch (e) {}
   $("messages").innerHTML = "";
+  renderFsm(null);   // 重置会话同时清除步骤状态机
   addMsg("bot", "会话已重置。你可以重新报修，例如：这台 VMC850 开机报伺服过载 X03");
 }
 
@@ -943,6 +1003,7 @@ function delPending(rid) {
 
 loadVisionStatus();
 refreshPanel();
+loadFsm();   // 页面加载时恢复步骤状态机进度卡
 </script>
 </body>
 </html>

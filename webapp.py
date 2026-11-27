@@ -259,7 +259,17 @@ def chat():
     return jsonify({
         "reply": reply, "trace": agent.trace, "sync": sync,
         "step": step, "citations": agent.citations,
+        "fsm": getattr(agent, "fsm_snapshot", None),
+        "fsm_alert": getattr(agent, "fsm_alert", None),
     })
+
+
+@app.get("/api/fsm")
+def fsm_state():
+    """当前会话的检修步骤状态机快照（页面刷新后恢复进度卡）。"""
+    agent = get_agent()
+    fsm = getattr(agent, "fsm", None)
+    return jsonify({"fsm": fsm.snapshot() if fsm else None})
 
 
 def _draft_worker(record_id: str):
