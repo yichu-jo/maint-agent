@@ -109,6 +109,15 @@ main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-h
 /* ---------- 顶部菜单 & 多页视图 ---------- */
 .topnav { display: flex; gap: 4px; margin-left: 20px; }
 .topnav a { text-decoration: none; }
+
+/* 传感器主动告警气泡 */
+.msg.bot.proactive { border: 1px solid var(--warn); background: rgba(229, 165, 60, .08); position: relative; }
+.pro-badge { font-size: 12px; font-weight: 700; color: var(--warn); margin-bottom: 6px; }
+.pro-text { font-size: 13.5px; line-height: 1.7; }
+.pro-actions { margin-top: 10px; display: flex; gap: 8px; }
+.pro-actions button { background: var(--brand); color: #fff; border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; font-size: 12.5px; }
+.pro-actions button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+.pro-actions button:hover { filter: brightness(1.12); }
 .topnav button, .topnav a { padding: 7px 16px; background: none; border: none; color: var(--muted); font-size: 13.5px; cursor: pointer; border-radius: 8px; font-family: inherit; }
 .topnav button:hover, .topnav a:hover { color: var(--text); background: var(--panel2); }
 .topnav button.active, .topnav a.active { color: var(--brand2); background: var(--panel2); font-weight: 600; }
@@ -320,6 +329,42 @@ function addMsg(role, text, speakText, citations) {
   $("messages").appendChild(div);
   $("messages").scrollTop = $("messages").scrollHeight;
 }
+
+// ---------- 传感器主动告警：Agent 反过来"找人"（每条告警每会话只推一次） ----------
+async function pollProactive() {
+  try {
+    const r = await fetch("/api/sensors/proactive");
+    const data = await r.json();
+    (data.alerts || []).forEach(a => addProactive(a));
+  } catch (e) { /* 忽略 */ }
+}
+function addProactive(a) {
+  const div = document.createElement("div");
+  div.className = "msg bot proactive";
+  const badge = document.createElement("div");
+  badge.className = "pro-badge";
+  badge.textContent = "🔔 Agent 主动告警 · 传感器通道";
+  const text = document.createElement("div");
+  text.className = "pro-text";
+  text.innerHTML = mdLite(a.question);
+  const actions = document.createElement("div");
+  actions.className = "pro-actions";
+  const go = document.createElement("button");
+  go.textContent = "🔧 立即排查";
+  go.onclick = () => { div.remove(); $("input").value = a.ask; send(); };
+  const mute = document.createElement("button");
+  mute.className = "ghost";
+  mute.textContent = "知道了";
+  mute.onclick = () => div.remove();
+  actions.appendChild(go);
+  actions.appendChild(mute);
+  div.appendChild(badge);
+  div.appendChild(text);
+  div.appendChild(actions);
+  $("messages").appendChild(div);
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+setInterval(pollProactive, 5000);
 
 // ---------- 引用溯源：本轮结论用到的图谱节点与文档原文，点击看摘录 ----------
 function addCites(container, cites) {

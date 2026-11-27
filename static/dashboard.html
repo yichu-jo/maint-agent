@@ -193,6 +193,13 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   #print-area th, #print-area td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
 }
 
+.sensor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.sensor-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.sensor-card > b { font-size: 13px; color: var(--brand2); }
+.sensor-item { display: flex; justify-content: space-between; font-size: 12.5px; margin-top: 6px; color: var(--text); }
+.sensor-item.bad { color: var(--danger); font-weight: 700; }
+.sensor-item.bad b::after { content: " ⚠"; }
+.sensor-ev { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -222,6 +229,17 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   </div>
   <div class="panelbox" style="margin-top:14px"><h3>待办维保任务<span class="page-sub">7 天内到期 / 已逾期</span></h3><div id="dash-maint" class="maint-cards"></div></div>
   <div class="panelbox" style="margin-top:14px"><h3>设备台账</h3><div id="dash-devices" class="maint-cards"></div></div>
+
+  <div class="panelbox" style="margin-top:14px"><h3>📡 设备传感器实时数据<span class="page-sub">仿真 PLC 通道 · 每 3 秒刷新 · 异常自动告警到对话页</span></h3>
+    <div id="sensor-grid" class="sensor-grid"></div>
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="btn" onclick="injectDemo('VMC850','chuck_pressure')">▶ 模拟：VMC850 卡盘压力异常</button>
+      <button class="btn" onclick="injectDemo('VMC650','lube_pressure')">▶ 模拟：VMC650 润滑压力异常</button>
+      <button class="btn" onclick="injectDemo('VMC850','spindle_temp')">▶ 模拟：VMC850 主轴温升</button>
+      <span id="inject-tip" class="page-sub"></span>
+    </div>
+    <div id="sensor-events" style="margin-top:10px"></div>
+  </div>
 </section>
 <script>
 const $ = id => document.getElementById(id);
@@ -320,6 +338,38 @@ function renderDashDevices(list) {
 
 
 loadDashboard();
+
+// ---------- 传感器实时面板（仿真 PLC 通道） ----------
+async function loadSensors() {
+  try {
+    const r = await fetch("/api/sensors");
+    const d = await r.json();
+    const grid = $("sensor-grid");
+    if (grid) {
+      grid.innerHTML = Object.entries(d.readings).map(([dev, ms]) =>
+        `<div class="sensor-card"><b>${dev}</b>` + Object.entries(ms).map(([mk, s]) =>
+          `<div class="sensor-item${s.ok ? "" : " bad"}"><span>${s.label}</span><b>${s.v} ${s.unit}</b></div>`
+        ).join("") + `</div>`).join("");
+    }
+    const evs = (d.events || []).slice(0, 5);
+    const evBox = $("sensor-events");
+    if (evBox) evBox.innerHTML = evs.length
+      ? `<b class="page-sub">最近告警</b>` + evs.map(e =>
+          `<div class="sensor-ev">${e.status === "active" ? "🔴" : "⚪"} ${e.time.slice(11)} ${e.device} ${e.metric_label}${e.compare}（${e.value} ${e.unit}，正常 ${e.normal[0]}–${e.normal[1]}）${e.status === "active" ? "" : " · 已恢复"}</div>`
+        ).join("")
+      : `<div class="page-sub" style="margin-top:8px">暂无告警 · 数据全部正常</div>`;
+  } catch (e) { /* 忽略 */ }
+}
+async function injectDemo(dev, mk) {
+  try {
+    const r = await fetch("/api/sensors/inject", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device: dev, metric: mk }) });
+    const d = await r.json();
+    $("inject-tip").textContent = d.ok ? `${d.device} ${d.label}异常已注入，约 6~9 秒触发告警 → 切到对话页看 Agent 主动询问` : (d.error || "注入失败");
+    loadSensors();
+  } catch (e) { $("inject-tip").textContent = "网络异常"; }
+}
+loadSensors();
+setInterval(loadSensors, 3000);
 </script>
 </body>
 </html>

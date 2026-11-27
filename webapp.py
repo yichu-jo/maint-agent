@@ -106,6 +106,7 @@ def get_agent() -> MaintAgent:
 
 @app.get("/")
 def index():
+    sensor_hub.ensure_started()
     return send_from_directory("static", "index.html")
 
 
@@ -294,6 +295,33 @@ def vision_analyze():
     except VisionError as e:
         return jsonify({"error": str(e)}), e.status_code
     return jsonify(result)
+
+
+# ---------- 传感器仿真（PLC 数据对接演示通道） ----------
+
+import sensors as sensor_hub  # noqa: E402
+
+
+@app.get("/api/sensors")
+def api_sensors():
+    """实时读数 + 最近告警事件（仪表盘传感器面板）。"""
+    sensor_hub.ensure_started()
+    return jsonify({"readings": sensor_hub.readings(), "events": sensor_hub.events(12)})
+
+
+@app.post("/api/sensors/inject")
+def api_sensors_inject():
+    """演示注入：确定性触发一次异常工况。"""
+    sensor_hub.ensure_started()
+    data = request.get_json(silent=True) or {}
+    return jsonify(sensor_hub.inject(data.get("device") or "VMC850", data.get("metric")))
+
+
+@app.get("/api/sensors/proactive")
+def api_sensors_proactive():
+    """Agent 主动告警投递：按浏览器会话去重，每个事件只推一次。"""
+    sensor_hub.ensure_started()
+    return jsonify({"alerts": sensor_hub.undelivered_for(_session_id())})
 
 
 # ---------- 数据面板 ----------
