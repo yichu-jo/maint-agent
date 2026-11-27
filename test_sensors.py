@@ -52,13 +52,14 @@ class SensorSimTests(unittest.TestCase):
         self.assertIn("偏低", evs[0]["question"])
 
     def test_proactive_delivery_once_per_session(self):
-        self._ticks(2, {("VMC850", "chuck_pressure"): 3.0})
+        # 新访客语义：会话先打开（注册），之后才推送会话期间新触发的告警
+        self.assertEqual(sensors.undelivered_for("session-abc-123"), [])  # 打开时不收旧告警
+        self._ticks(2, {("VMC850", "chuck_pressure"): 3.0})  # 第 2 次越限 → 事件产生（active）
         first = sensors.undelivered_for("session-abc-123")
         self.assertEqual(len(first), 1)
         self.assertEqual(first[0]["ask"], "VMC850 卡盘压力偏低，帮我排查原因")
         self.assertEqual(sensors.undelivered_for("session-abc-123"), [])  # 不重复推
-        other = sensors.undelivered_for("session-xyz-456")
-        self.assertEqual(len(other), 1)  # 其他会话仍能收到
+        self.assertEqual(sensors.undelivered_for("session-xyz-456"), [])  # 会话开启后才触发的告警已推过给老会话；新会话不收历史告警
 
     def test_readings_structure(self):
         self._ticks(1)

@@ -549,6 +549,17 @@ async function loadFsm() {
   } catch (e) { /* 忽略 */ }
 }
 
+/* ---------- 老访客刷新恢复历史；新访客保持干净初始界面 ---------- */
+async function loadHistory() {
+  try {
+    const r = await fetch("/api/history");
+    const msgs = ((await r.json()).messages || []).filter(m => m.text.trim());
+    // 跳过最后一条欢迎语（页面已有）；只恢复真实对话轮次
+    const dialog = msgs.slice(0, -1).filter(m => m.text.length > 2);
+    dialog.forEach(m => addMsg(m.role === "user" ? "user" : "bot", m.text));
+  } catch (e) { /* 忽略 */ }
+}
+
 async function send() {
   const input = $("input");
   const text = input.value.trim();
@@ -1004,6 +1015,7 @@ function delPending(rid) {
 loadVisionStatus();
 refreshPanel();
 loadFsm();   // 页面加载时恢复步骤状态机进度卡
+loadHistory();   // 老访客恢复对话记录；新访客保持初始欢迎语
 </script>
 </body>
 </html>

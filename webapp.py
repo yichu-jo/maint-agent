@@ -330,9 +330,25 @@ def api_sensors_inject():
 
 @app.get("/api/sensors/proactive")
 def api_sensors_proactive():
-    """Agent 主动告警投递：按浏览器会话去重，每个事件只推一次。"""
+    """Agent 主动告警投递：按浏览器会话去重，每个事件只推一次；新会话不收历史告警。"""
     sensor_hub.ensure_started()
     return jsonify({"alerts": sensor_hub.undelivered_for(_session_id())})
+
+
+@app.get("/api/history")
+def api_history():
+    """老访客刷新页面后恢复对话记录：返回当前会话的用户/助手消息文本。
+
+    新访客的会话池实例是全新的 → 历史为空 → 前端保持初始欢迎语，零记录。
+    """
+    agent = get_agent()
+    msgs = []
+    for m in getattr(agent, "messages", []):
+        role = m.get("role")
+        content = m.get("content")
+        if role in ("user", "assistant") and content:
+            msgs.append({"role": role, "text": str(content)})
+    return jsonify({"messages": msgs})
 
 
 # ---------- 数据面板 ----------

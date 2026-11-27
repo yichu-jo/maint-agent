@@ -197,9 +197,18 @@ def inject(device, metric=None):
 
 
 def undelivered_for(sid):
-    """取该会话未收到过的主动告警（每事件每会话只推一次）。"""
+    """取该会话未收到过的主动告警。
+
+    新访客语义：会话首次轮询时，把"会话开始之前就已存在"的活跃告警标记为已读——
+    保证每个新访客进来都是干净界面，只有会话开启之后新触发的告警才会推送。
+    """
     with _lock:
-        seen = _delivered.setdefault(str(sid)[-8:], set())
+        key = str(sid)[-8:]
+        entry = _delivered.get(key)
+        if entry is None:
+            entry = {"seen": {e["id"] for e in _events if e["status"] == "active"}}
+            _delivered[key] = entry
+        seen = entry["seen"]
         out = [dict(e) for e in _events if e["status"] == "active" and e["id"] not in seen]
         for e in out:
             seen.add(e["id"])
