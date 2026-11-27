@@ -100,6 +100,23 @@ class AgentFsmTests(unittest.TestCase):
         self.assertEqual(snap["progress"], "1/3")
         self.assertEqual(self.a.fsm_alert, None)
 
+    def test_start_checklist_idempotent(self):
+        """排查中途重复调用 start_checklist 不得重建清单（进度保持）。"""
+        self.a._start_checklist(FAULT)
+        self.a._confirm_step()                       # 1/3
+        d = json.loads(self.a._start_checklist(FAULT))
+        self.assertTrue(d.get("already_active"))
+        self.assertEqual(d.get("progress"), "1/3")
+        self.assertEqual(self.a.fsm.progress(), "1/3")   # 未归零
+
+    def test_step_no_string_tolerated(self):
+        """模型传字符串步骤号（"第3步"/"3"）不抛异常。"""
+        self.a._start_checklist(FAULT)
+        raw = self.a._confirm_step(step_no="第3步")   # 数字 3 → 跳步拦截（不崩溃）
+        self.assertIn("【安全拦截】", raw)
+        raw2 = self.a._confirm_step(step_no="1")
+        self.assertTrue(json.loads(raw2)["ok"])
+
     def test_log_repair_closes_fsm(self):
         """维修入库后 FSM 应自动关闭（abort 口径）。"""
         self.a._start_checklist(FAULT)

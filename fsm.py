@@ -153,7 +153,10 @@ class StepFSM:
             return self._result(False, "finished", "没有待确认的步骤。")
 
         expected = self.cursor + 1
-        target = expected if step_no in (None, 0) else int(step_no)
+        try:
+            target = expected if step_no in (None, 0) else int(step_no)
+        except (TypeError, ValueError):
+            target = expected   # 步骤号无法解析时按当前步处理，不因入参崩溃
 
         step = self.get(target)
         if step is None:
@@ -192,7 +195,10 @@ class StepFSM:
         if self.state != STATE_IN_PROGRESS or self.current() is None:
             return self._result(False, "finished", "当前没有可跳过的步骤。")
         expected = self.cursor + 1
-        target = expected if step_no in (None, 0) else int(step_no)
+        try:
+            target = expected if step_no in (None, 0) else int(step_no)
+        except (TypeError, ValueError):
+            target = expected   # 步骤号无法解析时按当前步处理，不因入参崩溃
         step = self.get(target)
         if step is None:
             return self._result(False, "bad_index", f"步骤号超出范围，当前是第 {expected} 步。")

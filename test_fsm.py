@@ -97,6 +97,16 @@ class ConfirmTests(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertEqual(r["kind"], "bad_index")
 
+    def test_unparseable_step_no_treated_as_current(self):
+        """步骤号传非数字字符串（模型幻觉入参）不崩溃，按当前步处理。"""
+        f = StepFSM(steps=STEPS)
+        r = f.confirm("第3步")          # 解析不出数字 → 视为当前步（第 1 步）
+        self.assertTrue(r["ok"])
+        self.assertEqual(f.progress(), "1/4")
+        f2 = StepFSM(steps=["看压力表读数"])   # 无高危清单验证跳过容错
+        r2 = f2.skip("随便")
+        self.assertTrue(r2["ok"])
+
     def test_note_recorded(self):
         f = StepFSM(steps=STEPS)
         f.confirm(note="已断电，验电笔无显示")

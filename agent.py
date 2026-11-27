@@ -207,6 +207,19 @@ class MaintAgent:
     # ---------- 排查步骤状态机 ----------
 
     def _start_checklist(self, fault_id: str, cause_id: str = "") -> str:
+        # 幂等防护：排查中途重复调用不得重建清单（否则进度归零，破坏防跳步约束）
+        if (self.fsm and self.fsm.state == "in_progress"
+                and self.fsm.fault_id == fault_id
+                and (not cause_id or cause_id == self.fsm.cause_id)):
+            snap = self.fsm.snapshot()
+            cur = self.fsm.current()
+            return json_dumps({
+                "ok": True, "already_active": True, "total": self.fsm.total,
+                "progress": snap["progress"],
+                "steps": [f"第 {s['no']} 步：{s['text']}" for s in snap["steps"]],
+                "current": f"第 {cur['no']} 步：{cur['text']}" if cur else "",
+                "hint": "清单已存在且进行中，不要重建；直接用 confirm_step / skip_step 推进。",
+            })
         causes = self.kg.ranked_causes(fault_id)
         if not causes:
             return f"图谱中不存在故障 {fault_id}，无法生成步骤清单。"
@@ -229,10 +242,18 @@ class MaintAgent:
             "hint": "一次只指引当前这一步；师傅反馈后调用 confirm_step / skip_step 推进状态机。",
         })
 
+    @staticmethod
+    def _safe_step_no(step_no) -> int | None:
+        """模型传来的步骤号容错：支持 int、"3"、"第3步"、空值；无法解析返回 None（视为当前步）。"""
+        if step_no in (None, 0, "", "0"):
+            return None
+        digits = "".join(ch for ch in str(step_no) if ch.isdigit())
+        return int(digits) if digits else None
+
     def _confirm_step(self, step_no: int = 0, note: str = "") -> str:
         if self.fsm is None:
             return "尚未建立检修步骤清单。请先调用 start_checklist(fault_id) 生成清单，再确认步骤。"
-        result = self.fsm.confirm(int(step_no) if step_no else None, note)
+        result = self.fsm.confirm(self._safe_step_no(step_no), note)
         if not result["ok"] and result["kind"] in ("skip_blocked", "high_risk_blocked"):
             self.fsm_alert = result["message"]
             return ("【安全拦截】" + result["message"]
@@ -243,7 +264,7 @@ class MaintAgent:
     def _skip_step(self, step_no: int = 0, reason: str = "") -> str:
         if self.fsm is None:
             return "尚未建立检修步骤清单，无需跳过。请先调用 start_checklist。"
-        result = self.fsm.skip(int(step_no) if step_no else None, reason)
+        result = self.fsm.skip(self._safe_step_no(step_no), reason)
         if not result["ok"] and result["kind"] in ("skip_blocked", "high_risk_blocked"):
             self.fsm_alert = result["message"]
             return ("【安全拦截】" + result["message"]
