@@ -286,7 +286,7 @@ async function pollKg() {
     const v = kg.meta.version;
     if (_kgVer && v !== _kgVer) {
       await loadKg();
-      showToast(`🔄 图谱已自动更新至 v${v}（知识回流自动入库）`, v);
+      showToast(`🔄 图谱已自动更新至 v${v}（知识回流并入）`, v);
     }
     _kgVer = v;
   } catch (e) { /* 忽略 */ }
