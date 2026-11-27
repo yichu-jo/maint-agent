@@ -44,10 +44,22 @@ class BuildDraftTests(unittest.TestCase):
         self.assertEqual(d["prob"], 0.8)   # 超出上限被钳到 0.8
         self.assertEqual(d["confidence"], "高")
 
-    def test_invalid_fault_id_falls_back_to_new(self):
+    def test_invalid_fault_id_corrected_by_alarm_code(self):
+        """LLM 给了不存在的 fault_id → 归一化为 NEW → 规则层按报警码 506 纠偏并入已有故障。"""
         raw = json.dumps({"fault_id": "F_NOT_EXIST", "cause_name": "X"}, ensure_ascii=False)
         with patch.object(kg_review, "_client", return_value=_fake_client(raw)):
             d = build_draft(REC)
+        self.assertEqual(d["fault_id"], "F_LUB_PRESSURE")
+        self.assertIn("纠偏", d.get("corrected_by", ""))
+
+    def test_invalid_fault_id_falls_back_to_new(self):
+        """无报警码证据时，无效 fault_id 退化为 NEW（不强行匹配）。"""
+        rec = {"record_id": "R-TEST-002", "device": "VMC850",
+               "fault": "声音不太对劲", "root_cause": "紧固件松动", "action": "紧固螺栓",
+               "status": kg_review.STATUS_PENDING}
+        raw = json.dumps({"fault_id": "F_NOT_EXIST", "cause_name": "X"}, ensure_ascii=False)
+        with patch.object(kg_review, "_client", return_value=_fake_client(raw)):
+            d = build_draft(rec)
         self.assertEqual(d["fault_id"], "NEW")
         self.assertTrue(d["fault_name"])
 
@@ -98,10 +110,12 @@ class QueueFlowTests(unittest.TestCase):
         class _FakeKG:
             def __init__(self):
                 self.faults = {"F_LUB_PRESSURE": {"name": "润滑系统压力异常", "causes": []}}
+                self.causes = {"C_X": {"name": "润滑管路接头松动"}}
                 self.data = {"meta": {"version": "1.6"}}
 
             def add_cause(self, fault_id, **kw):
                 captured.update(kw, fault_id=fault_id)
+                self.causes["C_X"] = {"name": kw.get("name", "")}
                 return "C_X"
 
             def save(self):
@@ -132,6 +146,7 @@ class QueueFlowTests(unittest.TestCase):
         class _FakeKG:
             def __init__(self):
                 self.faults = {"F_SERVO_OVERLOAD": {"causes": []}}
+                self.causes = {"C_Y": {"name": "铁屑缠积"}}
                 self.data = {"meta": {"version": "1.6"}}
 
             def add_fault(self, fid, **kw):

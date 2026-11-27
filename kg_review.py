@@ -122,22 +122,31 @@ def _extract_json(text: str) -> dict:
     return json.loads(t)
 
 
-def build_draft(record: dict) -> dict:
-    """调用大模型把维修记录抽取为图谱草案，并做字段归一化校验。"""
+def build_draft(record: dict, parsed: dict | None = None) -> dict:
+    """两层抽取：规则解析 grounding + 大模型结构化 + 规则纠偏与归一化校验。"""
+    from case_parse import maybe_correct_fault, parse_case, rule_tags  # noqa: PLC0415 延迟导入防循环依赖
     kg = FaultTree()
+    parsed = parsed or parse_case(record, kg)
     overview = "；".join(
         f"{f['id']}（{f['name']}，报警码 {'/'.join(f['alarm_codes'])}）"
         for f in kg.list_faults()
     )
+    guess = parsed.get("fault_guess")
     user = (
         f"【维修记录】\n设备：{record.get('device', '')}\n"
         f"故障描述：{record.get('fault', '')}\n"
         f"根因：{record.get('root_cause', '')}\n"
         f"处置动作：{record.get('action', '')}\n\n"
+        f"【规则解析参考】（由程序从原文提取，可信度高，优先采用）\n"
+        f"- 识别到报警码：{'、'.join(parsed.get('alarm_codes') or []) or '无'}\n"
+        f"- 报警码命中已有故障：{'、'.join(h['fault_id'] + '/' + h['code'] for h in parsed.get('code_hits') or []) or '无'}\n"
+        f"- 图谱现象匹配猜测：{guess['id'] + ' ' + guess['name'] if guess else '无'}\n"
+        f"- 已恢复正常：{'是' if parsed.get('recovered') else '否'}\n"
+        f"- 处置动作句：{'；'.join(parsed.get('actions') or []) or '无'}\n\n"
         f"【已有故障】\n{overview}\n\n"
-        "请输出 JSON，字段：fault_id（已有故障ID 或 NEW）、fault_name（仅 NEW 时）、"
-        "alarm_codes（字符串数组）、cause_name、check_steps（字符串数组）、"
-        "cost（低/中/高）、risk（低/中/高）、prob（0~1 小数）、tags（字符串数组）、"
+        "请输出 JSON，字段：fault_id（已有故障ID 或 NEW；若规则解析已命中已有故障且与记录相符，必须选该故障）、"
+        "fault_name（仅 NEW 时）、alarm_codes（字符串数组）、cause_name、check_steps（字符串数组）、"
+        "cost（低/中/高）、risk（低/中/高）、prob（0~1 小数）、tags（内容标签字符串数组，如润滑/气动/机械，2~4 个）、"
         "confidence（高/中/低）"
     )
     last_err: Exception | None = None
@@ -176,6 +185,11 @@ def build_draft(record: dict) -> dict:
         d["prob"] = 0.10
     d["tags"] = [str(t).strip()[:20] for t in (d.get("tags") or []) if str(t).strip()][:6]
     d["confidence"] = d.get("confidence") if d.get("confidence") in ("高", "中", "低") else "中"
+    # ---- 规则纠偏：LLM 判 NEW 但报警码强匹配到已有故障 → 改判并入（工业现场报警码是强证据） ----
+    maybe_correct_fault(d, parsed)
+    # ---- 标签合并：规则标签（来源/设备/报警码/已验证） + LLM 内容标签 ----
+    merged = list(dict.fromkeys(rule_tags(parsed) + d["tags"]))
+    d["tags"] = merged[:10]
     return d
 
 
@@ -194,7 +208,18 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
         _stamp(target)
         _write_queue(items)
     try:
-        draft = build_draft(target)
+        try:
+            from case_parse import parse_case, summarize  # noqa: PLC0415
+            parsed = parse_case(target, FaultTree())
+            with _QUEUE_LOCK:   # 解析留痕：重读队列写入，避免覆盖并发新增记录
+                fresh = _read_queue()
+                for it in fresh:
+                    if it["record_id"] == target["record_id"]:
+                        it["parse_summary"] = summarize(parsed)
+                _write_queue(fresh)
+        except Exception:  # noqa: BLE001 - 解析失败不阻塞草案，退化为无 grounding
+            parsed = None
+        draft = build_draft(target, parsed)
     except Exception as e:  # noqa: BLE001 - 草案失败降级为人工审核，不阻塞闭环
         with _QUEUE_LOCK:
             items = _read_queue()
@@ -279,6 +304,33 @@ def _check_conflict(kg: FaultTree, draft: dict) -> str | None:
     return None
 
 
+def _tags_for_merge(kg: FaultTree, fid: str, cid: str, draft: dict, record: dict, auto: bool) -> list[str]:
+    """入库自动打标签：规则标签 + LLM 内容标签去重合并，写入诱因节点；高频复发同步标注故障节点。"""
+    cause = kg.causes.get(cid)
+    if cause is None:
+        return []
+    tags = list(draft.get("tags") or [])
+    device = str(record.get("device") or "").strip()
+    if device and device != "未指定设备":
+        tags.append(device)
+    tags.append("现场回流")
+    if auto:
+        tags.append("AI自动入库")
+    conf = draft.get("confidence")
+    if conf:
+        tags.append(f"{conf}置信")
+    fault = kg.faults.get(fid) or {}
+    reflow_n = sum(1 for c in fault.get("causes", [])
+                   if "回流" in str(kg.causes.get(c, {}).get("risk_note", "")))
+    if reflow_n >= 2:
+        tags.append("高频复发")
+        ftags = fault.setdefault("tags", [])
+        if "高频复发" not in ftags:
+            ftags.append("高频复发")
+    cause["tags"] = list(dict.fromkeys(str(t).strip()[:20] for t in tags if str(t).strip()))[:10]
+    return cause["tags"]
+
+
 def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> str:
     """审核通过：优先按 AI 草案并入（目标故障/诱因/步骤/成本/风险/概率），无草案按原逻辑降级。"""
     items = _read_queue()
@@ -318,6 +370,8 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
     )
     # 贝叶斯策略自学习：本次维修确认了真实根因 → 更新该故障下所有候选诱因的统计
     learned = kg.observe_outcome(fid, cid, record_id)
+    # 入库自动打标签：来源/设备/报警码/置信度/高频复发 + AI 内容标签
+    tags = _tags_for_merge(kg, fid, cid, draft, target, auto)
     kg.save()
     ver = FaultTree().data["meta"]["version"]
     _log_version(ver, record_id, auto)
@@ -337,6 +391,7 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
         f"已并入图谱：{record_id} -> {fid} / {cid}{extra}\n"
         f"图谱版本升至 {ver}，"
         f"该故障的诱因排查链路已实时更新。{learn_note}"
+        + (f"\n入库标签：{'、'.join(tags)}" if tags else "")
     )
 
 
