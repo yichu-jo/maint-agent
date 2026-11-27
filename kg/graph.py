@@ -11,8 +11,17 @@ from pathlib import Path
 
 KG_PATH = Path(__file__).parent / "fault_tree.json"
 
-# 排序权重：成本越低越先查，同成本下先验概率高者优先
+# 排序权重：成本越低越先查（安全铁律：不因概率高就让人先拆主轴），同档内按后验概率降序
 _COST_ORDER = {"低": 0, "中": 1, "高": 2}
+
+# ---------- 贝叶斯排查策略自学习 ----------
+# 每个诱因的"是否为真实根因"看作伯努利试验，用 Beta 分布作共轭先验：
+#   先验由人工标注的 prob 映射而来，PRIOR_STRENGTH 表示该先验相当于多少条历史案例的证据量；
+#   每次维修回流确认真实根因即观测一次（one-vs-rest：命中的记 1 次成功，同故障其余诱因
+#   各记 MISS_WEIGHT 次失败）。后验均值 = (α₀+hits) / (α₀+hits + β₀+misses)。
+# 失败记折扣权重，因为历史台账里的"没查到"受排查顺序影响，属弱反证。
+PRIOR_STRENGTH = 4.0
+MISS_WEIGHT = 0.5
 
 
 class FaultTree:
@@ -58,18 +67,28 @@ class FaultTree:
     # ---------- 推理 ----------
 
     def ranked_causes(self, fault_id: str) -> list[dict]:
-        """返回按"由简到繁"排序的诱因清单：成本升序 -> 先验概率降序。"""
+        """返回按"由简到繁 + 贝叶斯自适应"排序的诱因清单。
+
+        主序保留成本分档（低→中→高，工业安全铁律），档内按后验概率降序——
+        后验随每次维修回流更新，因此同一故障的排查顺序会随真实数据演化。
+        """
         fault = self.faults.get(fault_id)
         if not fault:
             return []
         items = []
-        for cid in fault["causes"]:
+        for rank, cid in enumerate(fault["causes"], 1):
             cause = self.causes[cid]
+            alpha, beta = _beta_params(cause)
+            stats = cause.get("stats") or {}
             items.append(
                 {
                     "id": cid,
                     "name": cause["name"],
-                    "prob": cause["prob"],
+                    "prob": round(alpha / (alpha + beta), 3),   # 后验（用于排序与展示）
+                    "prior": cause["prob"],                      # 人工标注先验
+                    "hits": round(float(stats.get("hits", 0)), 2),
+                    "misses": round(float(stats.get("misses", 0)), 2),
+                    "learned": float(stats.get("hits", 0)) > 0,   # 是否已被真实数据修正过
                     "cost": cause["cost"],
                     "risk": cause["risk"],
                     "check_steps": cause["check_steps"],
@@ -78,7 +97,69 @@ class FaultTree:
                 }
             )
         items.sort(key=lambda c: (_COST_ORDER.get(c["cost"], 9), -c["prob"]))
+        for rank, item in enumerate(items, 1):
+            item["rank"] = rank
         return items
+
+    # ---------- 贝叶斯排查策略自学习 ----------
+
+    def observe_outcome(self, fault_id: str, cause_id: str, record_id: str = "") -> bool:
+        """记录一次"确认真实根因"的维修结果，更新该故障下所有候选诱因的贝叶斯统计。
+
+        one-vs-rest 口径：命中诱因记 1 次成功；同故障其余诱因各记 MISS_WEIGHT 次失败。
+        内存操作，需显式 save()。返回是否记录成功。
+        """
+        fault = self.faults.get(fault_id)
+        if not fault or cause_id not in fault.get("causes", []):
+            return False
+        for cid in fault["causes"]:
+            cause = self.causes[cid]
+            stats = cause.setdefault("stats", {})
+            if cid == cause_id:
+                stats["hits"] = round(float(stats.get("hits", 0)) + 1.0, 2)
+                if record_id:
+                    stats["last_hit"] = record_id
+            else:
+                stats["misses"] = round(float(stats.get("misses", 0)) + MISS_WEIGHT, 2)
+        return True
+
+    def ranking_delta(self, fault_id: str) -> list[dict]:
+        """对比"纯先验排序"与"当前后验排序"，用于展示学习把哪些诱因的位置改变了。"""
+        fault = self.faults.get(fault_id)
+        if not fault:
+            return []
+        rows = []
+        for cid in fault["causes"]:
+            cause = self.causes[cid]
+            alpha, beta = _beta_params(cause)
+            rows.append({
+                "id": cid,
+                "name": cause["name"],
+                "cost": cause["cost"],
+                "prior": cause["prob"],
+                "posterior": round(alpha / (alpha + beta), 3),
+                "rank_prior": 0,
+                "rank_now": 0,
+            })
+        by_prior = sorted(rows, key=lambda r: (_COST_ORDER.get(r["cost"], 9), -r["prior"]))
+        by_now = sorted(rows, key=lambda r: (_COST_ORDER.get(r["cost"], 9), -r["posterior"]))
+        for i, r in enumerate(by_prior, 1):
+            r["rank_prior"] = i
+        for i, r in enumerate(by_now, 1):
+            r["rank_now"] = i
+        for r in rows:
+            r["delta"] = r["rank_prior"] - r["rank_now"]   # 正数=上升
+        return by_now
+
+    def reset_stats(self, fault_id: str | None = None) -> int:
+        """清空学习统计（演示复位用），返回清空的诱因数量。"""
+        n = 0
+        targets = [fault_id] if fault_id else list(self.faults.keys())
+        for fid in targets:
+            for cid in self.faults.get(fid, {}).get("causes", []):
+                if self.causes[cid].pop("stats", None) is not None:
+                    n += 1
+        return n
 
     def get_part(self, part_id: str) -> dict | None:
         part = self.parts.get(part_id)
@@ -162,6 +243,20 @@ class FaultTree:
             {"id": fid, "name": f["name"], "alarm_codes": f["alarm_codes"]}
             for fid, f in self.faults.items()
         ]
+
+
+def _beta_params(cause: dict) -> tuple[float, float]:
+    """把人工先验 prob 映射为 Beta(α, β)，再叠加累计观测得到后验参数。
+
+    α = prob × n₀ + hits，β = (1 - prob) × n₀ + misses。
+    先验概率先钳到 [0.01, 0.95]，避免 prob=0 时 Beta 退化成无法学习的状态。
+    """
+    prior = float(cause.get("prob", 0.1) or 0.0)
+    prior = min(max(prior, 0.01), 0.95)
+    stats = cause.get("stats") or {}
+    alpha = prior * PRIOR_STRENGTH + float(stats.get("hits", 0))
+    beta = (1 - prior) * PRIOR_STRENGTH + float(stats.get("misses", 0))
+    return alpha, beta
 
 
 def _split_keywords(text: str) -> list[str]:

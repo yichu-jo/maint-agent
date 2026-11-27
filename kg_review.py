@@ -316,15 +316,27 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
         prob=float(draft.get("prob") or 0.10),
         source=record_id,
     )
+    # 贝叶斯策略自学习：本次维修确认了真实根因 → 更新该故障下所有候选诱因的统计
+    learned = kg.observe_outcome(fid, cid, record_id)
     kg.save()
     ver = FaultTree().data["meta"]["version"]
     _log_version(ver, record_id, auto)
     _set_status(record_id, STATUS_MERGED)
     extra = f"，AI 草案置信度 {draft.get('confidence', '中')}" if draft else ""
+    learn_note = ""
+    if learned:
+        after = FaultTree()
+        row = next((r for r in after.ranking_delta(fid) if r["id"] == cid), None)
+        if row:
+            learn_note = (
+                f"\n排查策略已自适应：该诱因先验 {row['prior']:.2f} → 后验 {row['posterior']:.2f}，"
+                f"当前在 {fid} 的排查链路中列第 {row['rank_now']} 位"
+                f"（原先验排序第 {row['rank_prior']} 位）。"
+            )
     return (
         f"已并入图谱：{record_id} -> {fid} / {cid}{extra}\n"
         f"图谱版本升至 {ver}，"
-        f"该故障的诱因排查链路已实时更新。"
+        f"该故障的诱因排查链路已实时更新。{learn_note}"
     )
 
 

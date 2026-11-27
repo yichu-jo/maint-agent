@@ -21,6 +21,7 @@ from flask import Flask, jsonify, redirect, request, send_from_directory, sessio
 sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
+from kg.graph import _beta_params  # noqa: E402
 from kg_review import _is_stale, _read_queue, _write_queue, approve, ensure_draft  # noqa: E402
 from steps import build_step  # noqa: E402
 from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
@@ -328,8 +329,41 @@ def api_sensors_proactive():
 
 @app.get("/api/kg")
 def kg():
-    """故障树全量数据，前端渲染图谱面板。"""
-    return jsonify(get_agent().kg.data)
+    """故障树全量数据（补充后验概率等学习派生字段），前端渲染图谱面板。"""
+    data = get_agent().kg.data
+    causes = {}
+    for cid, c in data["causes"].items():
+        alpha, beta = _beta_params(c)
+        item = dict(c)
+        item["posterior"] = round(alpha / (alpha + beta), 3)
+        item["learned"] = float((c.get("stats") or {}).get("hits", 0)) > 0
+        causes[cid] = item
+    out = dict(data)
+    out["causes"] = causes
+    return jsonify(out)
+
+
+@app.get("/api/kg/learning/<fault_id>")
+def api_kg_learning(fault_id):
+    """贝叶斯排查策略学习视图：当前后验排序 + 与纯先验排序的名次对比。"""
+    ft = get_agent().kg
+    return jsonify({
+        "fault_id": fault_id,
+        "causes": ft.ranked_causes(fault_id),
+        "delta": ft.ranking_delta(fault_id),
+    })
+
+
+@app.post("/api/kg/learning/reset")
+def api_kg_learning_reset():
+    """清空学习统计（演示复位用）。"""
+    data = request.get_json(silent=True) or {}
+    ft = get_agent().kg
+    cleared = ft.reset_stats(data.get("fault_id"))
+    if cleared:
+        ft.save()
+        _kg_log(f"清空排查策略学习统计（{cleared} 个诱因，版本 v{ft.data['meta']['version']}）")
+    return jsonify({"ok": True, "cleared": cleared, "version": ft.data["meta"]["version"]})
 
 
 @app.get("/api/workorders")

@@ -107,6 +107,12 @@ class QueueFlowTests(unittest.TestCase):
             def save(self):
                 pass
 
+            def observe_outcome(self, fault_id, cause_id, record_id=""):
+                return True
+
+            def ranking_delta(self, fault_id):
+                return []
+
         pr, pw = self._patch_queue()
         with pr, pw, patch.object(kg_review, "FaultTree", _FakeKG):
             msg = approve("R-TEST-001")
@@ -140,6 +146,12 @@ class QueueFlowTests(unittest.TestCase):
             def save(self):
                 pass
 
+            def observe_outcome(self, fault_id, cause_id, record_id=""):
+                return True
+
+            def ranking_delta(self, fault_id):
+                return []
+
         pr, pw = self._patch_queue()
         with pr, pw, patch.object(kg_review, "FaultTree", _FakeKG):
             msg = approve("R-TEST-001")
@@ -169,6 +181,13 @@ class FakeKG:
 
     def save(self):
         pass
+
+    def observe_outcome(self, fault_id, cause_id, record_id=""):
+        self.observed = {"fault_id": fault_id, "cause_id": cause_id, "record_id": record_id}
+        return True
+
+    def ranking_delta(self, fault_id):
+        return []
 
 
 class AutoMergeTests(unittest.TestCase):
