@@ -42,20 +42,25 @@ class FaultTree:
         中文关键词保持包含匹配，大小写不敏感。
         """
         text = text or ""
-        # 1) 报警码匹配：按词边界精确匹配，避免长编号里的子串误命中
+        # 1) ASCII 报警码匹配：强证据，按词边界精确短路（431 不命中 4312、751 不命中 A751B）
         for fid, fault in self.faults.items():
             for code in fault["alarm_codes"]:
+                if not code.isascii():
+                    continue  # 中文"现象码"（异响/卡盘等）走第 2 步证据计权，避免单词短路误判
                 if re.search(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])", text, re.I):
                     return {"id": fid, **fault}
 
-        # 2) 名称/现象关键词匹配（粗词完整命中 + 字符二元组滑窗命中，合计
-        #    达到阈值才判匹配，既容忍口语化描述又避免误报）
+        # 2) 名称/现象关键词匹配（粗词完整命中 + 字符二元组去重命中 + 中文现象码强证据，
+        #    合计达到阈值才判匹配：既容忍口语化描述，又避免单个词抢占多证据结果）
         best, best_hits = None, 0
         for fid, fault in self.faults.items():
             kws = (fault["name"], fault["phenomenon"])
             full = sum(1 for kw in kws for w in _split_keywords(kw) if w and w in text)
-            grams = sum(1 for kw in kws for bg in _bigrams(kw) if bg in text)
-            hits = full + grams
+            grams = sum(1 for kw in kws
+                        for bg in dict.fromkeys(_bigrams(_strip_generic(kw))) if bg in text)  # kw 内去重 + 剔除通用词
+            codes = sum(3 for code in fault["alarm_codes"]
+                        if not code.isascii() and code in text)  # 中文现象码 = 强证据
+            hits = full + grams + codes
             if hits > best_hits:
                 best, best_hits = {"id": fid, **fault}, hits
         return best if best_hits >= 3 else None
@@ -271,3 +276,14 @@ def _bigrams(text: str) -> list[str]:
     """中文名称/现象的字符二元组，容忍口语化描述中的插入语。"""
     cleaned = [c for c in text if c not in "、/，,。或与 "]
     return ["".join(cleaned[i:i + 2]) for i in range(len(cleaned) - 1)]
+
+
+# 无故障区分度的通用词：出现在几乎所有故障描述里，参与二元组计分会造成
+# "模块报警""单元异常"这类泛词组合误命中，匹配前先剔除
+_GENERIC_WORDS = ("报警", "异常", "故障", "单元")
+
+
+def _strip_generic(text: str) -> str:
+    for w in _GENERIC_WORDS:
+        text = text.replace(w, "")
+    return text

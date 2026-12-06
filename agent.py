@@ -20,8 +20,11 @@ BASE_DIR = Path(__file__).parent
 # 文档库文件名 -> 给师傅看的来源标签（标准依据与历史案例分开标记）
 DOC_LABELS = {
     "manual_alarm_codes.txt": "报警手册",
+    "manual_alarm_codes_ext.txt": "报警手册（扩展）",
     "vmc850_maintenance.txt": "保养规范",
+    "maintenance_general.txt": "通用保养规范",
     "repair_history.txt": "维修案例",
+    "repair_history_ext.txt": "维修案例（扩展）",
 }
 _CITE_MAX = 8          # 单轮回复最多带 8 条来源，防止刷屏
 _CITE_EXCERPT = 220    # 点击来源时展示的原文摘录长度

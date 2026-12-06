@@ -4,8 +4,8 @@
       "VMC850",
       "VMC650"
     ],
-    "version": "1.14",
-    "note": "故障树数据基于公开报警手册与通用维修经验整理，配件型号为示例，以实物铭牌为准"
+    "version": "1.20",
+    "note": "故障树数据基于公开报警手册与通用维修经验整理，配件型号为示例，以实物铭牌为准；v1.20 扩容：30 故障 / 94 诱因 / 17 备件，含扩展报警手册与维修案例语料"
   },
   "faults": {
     "F_SERVO_OVERLOAD": {
@@ -210,6 +210,278 @@
       "risk_note": "AI 预审核草案，置信度 高；来源：知识回流案例（R-E2E-REFRESH-1），经人工审核并入",
       "causes": [
         "C_REFLOW_008"
+      ]
+    },
+    "F_ENCODER_ALARM": {
+      "name": "编码器报警 / 位置检测异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "350",
+        "351"
+      ],
+      "phenomenon": "报编码器通讯或脉冲编码器异常，位置反馈中断",
+      "severity": "高",
+      "risk_note": "位置反馈丢失时严禁继续运行，防止飞车",
+      "causes": [
+        "C_ENC_SHIELD",
+        "C_ENC_BATTERY",
+        "C_ENC_FAULT"
+      ]
+    },
+    "F_REFER_RETURN": {
+      "name": "参考点 / 原点返回异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "090",
+        "300"
+      ],
+      "phenomenon": "回零报警或原点位置漂移，批量首件坐标不一致",
+      "severity": "高",
+      "risk_note": "原点漂移会直接造成批量尺寸事故，先复检首件",
+      "causes": [
+        "C_REFER_BLOCK",
+        "C_REFER_SWITCH",
+        "C_REFER_GRID"
+      ]
+    },
+    "F_OVERTRAVEL": {
+      "name": "过行程 / 硬限位报警",
+      "device": "VMC850",
+      "alarm_codes": [
+        "500",
+        "501"
+      ],
+      "phenomenon": "轴到达硬限位报警，坐标超出允许行程",
+      "severity": "中",
+      "risk_note": "严禁用超程强行顶开限位，先反向移出",
+      "causes": [
+        "C_OT_MISOPERATE",
+        "C_OT_SWITCH",
+        "C_OT_SOFT"
+      ]
+    },
+    "F_SERVO_READY": {
+      "name": "伺服驱动器未就绪 (V-READY OFF)",
+      "device": "VMC850",
+      "alarm_codes": [
+        "410",
+        "401"
+      ],
+      "phenomenon": "开机或运行中报伺服准备未完成，轴无法使能",
+      "severity": "高",
+      "risk_note": "反复强行使能可能扩大驱动器损坏",
+      "causes": [
+        "C_READY_ESTOP",
+        "C_READY_OVERHEAT",
+        "C_READY_PSU"
+      ]
+    },
+    "F_CABINET_OVERHEAT": {
+      "name": "电柜过热 / 风扇报警",
+      "device": "VMC850",
+      "alarm_codes": [
+        "电柜过热",
+        "风扇"
+      ],
+      "phenomenon": "电柜温度过高报警，夏季午后高发，可能伴随驱动报警",
+      "severity": "中",
+      "risk_note": "电柜高温会连带引发驱动器与电源故障，尽早处理",
+      "causes": [
+        "C_CAB_FAN",
+        "C_CAB_AC",
+        "C_CAB_TERM"
+      ]
+    },
+    "F_SPINDLE_VIBRATION": {
+      "name": "主轴异常振动 / 加工振纹",
+      "device": "VMC850",
+      "alarm_codes": [
+        "振动",
+        "振纹"
+      ],
+      "phenomenon": "主轴运转振动偏大，加工表面出现规律振纹",
+      "severity": "中",
+      "risk_note": "振动会加速主轴轴承磨损并影响表面质量",
+      "causes": [
+        "C_VIB_TOOL",
+        "C_VIB_BALANCE",
+        "C_VIB_BEARING"
+      ]
+    },
+    "F_TOOL_PULLFAIL": {
+      "name": "掉刀警告 / 拉刀力不足",
+      "device": "VMC850",
+      "alarm_codes": [
+        "掉刀",
+        "拉刀"
+      ],
+      "phenomenon": "主轴拉刀后偶发掉刀警告，伴随异响",
+      "severity": "高",
+      "risk_note": "掉刀可能砸伤工件与人员，立即停机排查",
+      "causes": [
+        "C_PULL_STUD",
+        "C_PULL_AIR",
+        "C_PULL_SPRING"
+      ]
+    },
+    "F_LUB_FREQUENT": {
+      "name": "润滑报警频繁 / 润滑间隔超时",
+      "device": "VMC850",
+      "alarm_codes": [
+        "润滑间隔",
+        "频繁报警"
+      ],
+      "phenomenon": "润滑报警一天内多次出现，或润滑间隔超时报警",
+      "severity": "中",
+      "risk_note": "润滑异常长期忽视会成倍增加导轨丝杠磨损",
+      "causes": [
+        "C_LUBF_PARAM",
+        "C_LUBF_BLOCK",
+        "C_LUBF_PUMP"
+      ]
+    },
+    "F_CHIP_CONVEY": {
+      "name": "排屑器过载 / 卡滞",
+      "device": "VMC850",
+      "alarm_codes": [
+        "排屑器",
+        "排屑"
+      ],
+      "phenomenon": "排屑器过载报警或链板停转，切屑堆积",
+      "severity": "低",
+      "risk_note": "切屑堆积影响冷却与安全，清理时必须断电",
+      "causes": [
+        "C_CHIP_WRAP",
+        "C_CHIP_MOTOR",
+        "C_CHIP_OVERLOAD"
+      ]
+    },
+    "F_DOOR_INTERLOCK": {
+      "name": "安全门连锁报警",
+      "device": "VMC650",
+      "alarm_codes": [
+        "防护门",
+        "连锁"
+      ],
+      "phenomenon": "防护门未关或连锁信号异常，程序禁止启动",
+      "severity": "中",
+      "risk_note": "安全连锁是最后一道防线，严禁短接旁路",
+      "causes": [
+        "C_DOOR_SWITCH",
+        "C_DOOR_SOLENOID",
+        "C_DOOR_WIRING"
+      ]
+    },
+    "F_COMM_LOSS": {
+      "name": "IO / 通讯链路异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "通讯异常",
+        "断线"
+      ],
+      "phenomenon": "系统与 IO 或外设通讯中断报警，输入输出失效",
+      "severity": "高",
+      "risk_note": "通讯异常时输入信号不可信，先停机再排查",
+      "causes": [
+        "C_COMM_CONNECTOR",
+        "C_COMM_CABLE",
+        "C_COMM_MODULE"
+      ]
+    },
+    "F_PROBE": {
+      "name": "对刀仪 / 测头异常",
+      "device": "VMC850",
+      "alarm_codes": [
+        "对刀仪",
+        "测头"
+      ],
+      "phenomenon": "对刀仪测量值不稳或报对刀超时，工件坐标系漂移",
+      "severity": "中",
+      "risk_note": "对刀异常直接造成批量尺寸报废，先复检首件",
+      "causes": [
+        "C_PROBE_TIP",
+        "C_PROBE_CABLE",
+        "C_PROBE_PARAM"
+      ]
+    },
+    "F_SPINDLE_ORIENT": {
+      "name": "主轴定向异常 / 换刀碰刀",
+      "device": "VMC850",
+      "alarm_codes": [
+        "定向异常",
+        "主轴定向"
+      ],
+      "phenomenon": "主轴定向角度不稳，换刀时刀具与机械手磕碰",
+      "severity": "高",
+      "risk_note": "定向不准继续换刀会撞断刀具与刀臂",
+      "causes": [
+        "C_ORIENT_PARAM",
+        "C_ORIENT_ENCODER",
+        "C_ORIENT_POS"
+      ]
+    },
+    "F_SURFACE_ROUGH": {
+      "name": "表面粗糙度变差 / 让刀",
+      "device": "VMC850",
+      "alarm_codes": [
+        "表面粗糙",
+        "让刀"
+      ],
+      "phenomenon": "加工表面粗糙度明显变差，轮廓尺寸让刀",
+      "severity": "中",
+      "risk_note": "批量不良流出损失大，发现后立即复检在制品",
+      "causes": [
+        "C_GIB_CLEAR",
+        "C_ROUGH_TOOL",
+        "C_ROUGH_LEVEL"
+      ]
+    },
+    "F_POWER_ABNORM": {
+      "name": "电源 / 电压异常报警",
+      "device": "VMC850",
+      "alarm_codes": [
+        "电压异常",
+        "电源报警"
+      ],
+      "phenomenon": "报进线电压异常或电源模块报警，偶发掉电重启",
+      "severity": "高",
+      "risk_note": "电压异常会损伤驱动器，尽早隔离供电问题",
+      "causes": [
+        "C_PWR_SUPPLY",
+        "C_PWR_CONTACTOR",
+        "C_PWR_RECT"
+      ]
+    },
+    "F_DATA_LOSS": {
+      "name": "程序 / 参数数据丢失",
+      "device": "VMC850",
+      "alarm_codes": [
+        "数据丢失",
+        "参数丢失"
+      ],
+      "phenomenon": "断电后程序或参数丢失，系统数据异常",
+      "severity": "高",
+      "risk_note": "参数丢失严禁凭记忆恢复，必须以备份为准",
+      "causes": [
+        "C_DATA_BATTERY",
+        "C_DATA_POWERCUT",
+        "C_DATA_FROM_CARD"
+      ]
+    },
+    "F_COOLANT_LEAK": {
+      "name": "冷却液泄漏",
+      "device": "VMC650",
+      "alarm_codes": [
+        "漏液",
+        "渗漏"
+      ],
+      "phenomenon": "机床周围出现冷却液渗漏，液位下降加快",
+      "severity": "低",
+      "risk_note": "渗漏液会造成滑倒风险并腐蚀地基",
+      "causes": [
+        "C_LEAK_JOINT",
+        "C_LEAK_TANK",
+        "C_LEAK_CONVEYOR"
       ]
     }
   },
@@ -748,6 +1020,619 @@
       ],
       "parts": [],
       "risk_note": "来源：现场维修回流案例（R-20261126-006），经人工审核并入"
+    },
+    "C_ENC_SHIELD": {
+      "name": "编码器线缆屏蔽破损 / 干扰",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电后检查编码器线缆外皮与拖链段有无磨破压伤",
+        "检查接头是否进油进屑，重新插拔并紧固",
+        "报警仍复现时更换编码器线缆组件"
+      ],
+      "parts": [
+        "P_SERVO_CABLE"
+      ]
+    },
+    "C_ENC_BATTERY": {
+      "name": "绝对编码器电池电压低",
+      "prob": 0.35,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "查看诊断画面确认 APC 电池电压报警状态",
+        "系统上电状态下更换编码器电池（断电更换会丢失原点）",
+        "更换后重新做参考点返回验证"
+      ],
+      "parts": []
+    },
+    "C_ENC_FAULT": {
+      "name": "编码器本体故障",
+      "prob": 0.25,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "排除线缆与电池后，检查编码器信号波形",
+        "联系厂家更换编码器并重新设定参考点"
+      ],
+      "parts": [],
+      "risk_note": "编码器拆卸需专用工装，防止撞击与污染"
+    },
+    "C_REFER_BLOCK": {
+      "name": "原点撞块松动 / 移位",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电后检查各轴原点减速撞块紧固螺钉",
+        "重新调整撞块位置并紧固，做慢速参考点返回验证"
+      ],
+      "parts": []
+    },
+    "C_REFER_SWITCH": {
+      "name": "原点减速开关故障",
+      "prob": 0.35,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "手动压动原点开关，观察诊断信号是否翻转",
+        "测量开关供电与信号线通断，异常时更换开关"
+      ],
+      "parts": [
+        "P_LIMIT_SWITCH"
+      ]
+    },
+    "C_REFER_GRID": {
+      "name": "栅格偏移量参数漂移",
+      "prob": 0.25,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "对比参数表检查栅格偏移量是否被改动",
+        "修改参数前备份，改后重做参考点返回并试切验证"
+      ],
+      "parts": [],
+      "risk_note": "改参数前必须备份"
+    },
+    "C_OT_MISOPERATE": {
+      "name": "误操作超程 / 程序越界",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "确认坐标位置，向反方向手动移出超程区",
+        "核对程序坐标与工件坐标系设定"
+      ],
+      "parts": []
+    },
+    "C_OT_SWITCH": {
+      "name": "限位开关松动 / 损坏",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电检查限位开关安装与接线",
+        "手动触发开关验证信号，异常时更换"
+      ],
+      "parts": [
+        "P_LIMIT_SWITCH"
+      ]
+    },
+    "C_OT_SOFT": {
+      "name": "软限位参数丢失",
+      "prob": 0.25,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "检查软限位参数是否被清空或改动",
+        "按参数表恢复并做全行程验证"
+      ],
+      "parts": [],
+      "risk_note": "改参数前必须备份"
+    },
+    "C_READY_ESTOP": {
+      "name": "急停 / 外部连锁未释放",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查急停按钮与安全门连锁信号状态",
+        "查看 PLC 诊断画面确认外部连锁输入点",
+        "处理连锁原因后复位"
+      ],
+      "parts": []
+    },
+    "C_READY_OVERHEAT": {
+      "name": "驱动器过热保护",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查驱动器散热风扇与散热风道是否堵塞",
+        "断电等待 5 分钟后重新上电，观察是否复现"
+      ],
+      "parts": [],
+      "risk_note": "母线电容断电后仍可能带电，等待 5 分钟以上"
+    },
+    "C_READY_PSU": {
+      "name": "驱动器电源模块故障",
+      "prob": 0.25,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "测量驱动器控制电源电压",
+        "确认损坏后由厂家更换驱动器功率/电源模块"
+      ],
+      "parts": [
+        "P_SERVO_DRIVER"
+      ],
+      "risk_note": "驱动器内部作业须由专业人员操作"
+    },
+    "C_CAB_FAN": {
+      "name": "电柜风扇停转 / 滤网堵塞",
+      "prob": 0.5,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电检查电柜风扇是否运转、滤网是否堵塞",
+        "清洗或更换滤网，故障风扇更换组件"
+      ],
+      "parts": [
+        "P_CABINET_FAN"
+      ]
+    },
+    "C_CAB_AC": {
+      "name": "电柜空调制冷异常",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查空调设定温度与冷凝器是否积尘",
+        "清洗冷凝器滤网，异常时联系空调厂家"
+      ],
+      "parts": []
+    },
+    "C_CAB_TERM": {
+      "name": "柜内接线端子过热氧化",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "断电验电后红外测温定位过热点",
+        "打磨氧化端子并重新紧固，必要时更换端子排"
+      ],
+      "parts": [],
+      "risk_note": "电柜内作业必须断电验电"
+    },
+    "C_VIB_TOOL": {
+      "name": "刀具磨损 / 装夹悬伸过长",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查刀具磨损量与悬伸长度",
+        "更换刀片或缩短悬伸，重选切削参数试切"
+      ],
+      "parts": []
+    },
+    "C_VIB_BALANCE": {
+      "name": "刀柄动平衡失衡 / 刀柄磨损",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查刀柄锥面是否有拉伤、磕碰",
+        "高转速工况做动平衡校正或更换刀柄"
+      ],
+      "parts": []
+    },
+    "C_VIB_BEARING": {
+      "name": "主轴轴承磨损",
+      "prob": 0.3,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "打表测主轴径向跳动与轴向窜动",
+        "联系厂家拆检更换主轴轴承"
+      ],
+      "parts": [
+        "P_DISC_SPRING"
+      ],
+      "risk_note": "主轴拆装需专用工装与恒温环境"
+    },
+    "C_PULL_STUD": {
+      "name": "拉钉磨损 / 规格不符",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查拉钉尾部磨损量与规格标记",
+        "按刀柄规格更换标准拉钉"
+      ],
+      "parts": [
+        "P_PULL_STUD"
+      ]
+    },
+    "C_PULL_AIR": {
+      "name": "松拉刀气压不足",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "查看抓刀/松刀压力表读数",
+        "检查松刀气缸与气路，恢复工作压力"
+      ],
+      "parts": []
+    },
+    "C_PULL_SPRING": {
+      "name": "拉刀碟形弹簧组疲劳",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "实测拉刀力并与标准值对比",
+        "低于标准值时由厂家更换碟簧组并做动平衡"
+      ],
+      "parts": [
+        "P_DISC_SPRING"
+      ],
+      "risk_note": "主轴内部部件维保涉及专用工装，超出自修能力及时联系厂家"
+    },
+    "C_LUBF_PARAM": {
+      "name": "润滑间隔参数设置过短",
+      "prob": 0.35,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查润滑间隔与出油时间参数设定",
+        "按保养规范恢复标准设定"
+      ],
+      "parts": [],
+      "risk_note": "改参数前必须备份"
+    },
+    "C_LUBF_BLOCK": {
+      "name": "润滑分配器部分堵塞",
+      "prob": 0.35,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "手动打油逐点确认润滑点出油",
+        "疏通堵塞的分配器出油口"
+      ],
+      "parts": [
+        "P_LUB_OIL"
+      ]
+    },
+    "C_LUBF_PUMP": {
+      "name": "润滑泵压力建立缓慢",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查泵体磨损与单向阀密封",
+        "实测建立压力时间，异常时更换润滑泵单元"
+      ],
+      "parts": [
+        "P_LUB_PUMP"
+      ]
+    },
+    "C_CHIP_WRAP": {
+      "name": "切屑缠绕链板 / 卡滞",
+      "prob": 0.5,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电后清理链板与腔体缠绕切屑",
+        "点动排屑器确认运行顺畅"
+      ],
+      "parts": []
+    },
+    "C_CHIP_MOTOR": {
+      "name": "排屑电机减速箱卡死",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查减速箱油位与异响",
+        "卡死时更换链板或减速电机组件"
+      ],
+      "parts": [
+        "P_CHIP_CONVEYOR"
+      ]
+    },
+    "C_CHIP_OVERLOAD": {
+      "name": "过载保护设定 / 复位不当",
+      "prob": 0.25,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查过载保护器整定值",
+        "按电机铭牌电流恢复整定并复位"
+      ],
+      "parts": []
+    },
+    "C_DOOR_SWITCH": {
+      "name": "安全门开关位置偏移 / 损坏",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查门开关感应位置与紧固状态",
+        "手动开合门验证信号，损坏时更换开关"
+      ],
+      "parts": [
+        "P_DOOR_SWITCH"
+      ]
+    },
+    "C_DOOR_SOLENOID": {
+      "name": "门锁电磁铁故障",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "测量电磁铁线圈电阻与供电",
+        "异常时更换门锁电磁铁"
+      ],
+      "parts": [
+        "P_DOOR_SWITCH"
+      ]
+    },
+    "C_DOOR_WIRING": {
+      "name": "连锁回路接线松动",
+      "prob": 0.25,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电验电后检查安全回路端子紧固",
+        "按安全回路图逐点测量确认"
+      ],
+      "parts": [],
+      "risk_note": "安全回路改动后必须做完整功能验证"
+    },
+    "C_COMM_CONNECTOR": {
+      "name": "IO 板接插件氧化松动",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "断电后重新插拔 IO 板与接插件",
+        "清理氧化层并紧固"
+      ],
+      "parts": []
+    },
+    "C_COMM_CABLE": {
+      "name": "传输线缆破损 / 干扰",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查光纤/总线线缆走线与外皮",
+        "远离动力线重新布线或更换线缆"
+      ],
+      "parts": []
+    },
+    "C_COMM_MODULE": {
+      "name": "IO 模块硬件故障",
+      "prob": 0.3,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "排除线缆与接插件后交叉验证模块",
+        "确认故障后更换 IO 模块"
+      ],
+      "parts": [
+        "P_IO_MODULE"
+      ]
+    },
+    "C_PROBE_TIP": {
+      "name": "对刀仪测头磨损 / 污染",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "清洁测头并检查磨损量",
+        "用标准量块重新校验对刀重复精度"
+      ],
+      "parts": []
+    },
+    "C_PROBE_CABLE": {
+      "name": "对刀仪线缆破损",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查测头到放大器的线缆护套",
+        "破损时更换线缆并重新校验"
+      ],
+      "parts": []
+    },
+    "C_PROBE_PARAM": {
+      "name": "对刀参数 / 补偿丢失",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "核对刀补与对刀仪设定值",
+        "重新设定并试切验证"
+      ],
+      "parts": [],
+      "risk_note": "改参数前必须备份"
+    },
+    "C_ORIENT_PARAM": {
+      "name": "定向位置参数漂移",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "核对定向角度参数设定",
+        "修改前备份，改后空运行换刀验证"
+      ],
+      "parts": [],
+      "risk_note": "改参数前必须备份"
+    },
+    "C_ORIENT_ENCODER": {
+      "name": "定向编码器脏污 / 松动",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "断电检查定向编码器安装与清洁度",
+        "清洁或重新紧固后验证定向重复性"
+      ],
+      "parts": []
+    },
+    "C_ORIENT_POS": {
+      "name": "换刀点位置偏移",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "中",
+      "check_steps": [
+        "核对换刀点坐标与机械手对位",
+        "微调换刀点并单步换刀验证"
+      ],
+      "parts": [],
+      "risk_note": "严禁手动强行盘动刀臂"
+    },
+    "C_GIB_CLEAR": {
+      "name": "导轨镶条间隙过大",
+      "prob": 0.35,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "打表检测各轴反向间隙与镶条松紧",
+        "按厂家规范调整镶条并复测"
+      ],
+      "parts": []
+    },
+    "C_ROUGH_TOOL": {
+      "name": "刀具磨损 / 切削参数不当",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查刀具后刀面磨损量",
+        "更换刀片并优化线速度与进给"
+      ],
+      "parts": []
+    },
+    "C_ROUGH_LEVEL": {
+      "name": "机床水平失准 / 地基沉降",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "检查机床水平与地脚状态",
+        "重新调平并做几何精度复检"
+      ],
+      "parts": [],
+      "risk_note": "调平后需重新做精度验收"
+    },
+    "C_PWR_SUPPLY": {
+      "name": "车间电压波动 / 缺相",
+      "prob": 0.4,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "测量进线三相电压与波动范围",
+        "与供电方确认，必要时加装稳压装置"
+      ],
+      "parts": []
+    },
+    "C_PWR_CONTACTOR": {
+      "name": "接触器触点氧化",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "断电验电后检查主回路接触器触点",
+        "打磨或更换触点、接触器"
+      ],
+      "parts": []
+    },
+    "C_PWR_RECT": {
+      "name": "整流 / 稳压模块异常",
+      "prob": 0.3,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "测量整流输出电压与纹波",
+        "确认损坏后由厂家更换模块"
+      ],
+      "parts": [],
+      "risk_note": "高压部分必须由专业人员操作"
+    },
+    "C_DATA_BATTERY": {
+      "name": "系统电池失效导致数据丢失",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查系统电池电压报警记录",
+        "上电状态更换电池，从备份恢复参数与程序"
+      ],
+      "parts": [
+        "P_APC_BATTERY"
+      ],
+      "risk_note": "断电更换系统电池会丢失数据，务必上电更换"
+    },
+    "C_DATA_POWERCUT": {
+      "name": "异常断电导致数据异常",
+      "prob": 0.3,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "检查上一次断电记录与关机流程",
+        "恢复备份后规范开关机流程"
+      ],
+      "parts": []
+    },
+    "C_DATA_FROM_CARD": {
+      "name": "存储板硬件故障",
+      "prob": 0.25,
+      "cost": "高",
+      "risk": "高",
+      "check_steps": [
+        "排除电池与断电因素后仍反复丢失",
+        "联系厂家检测存储板"
+      ],
+      "parts": [],
+      "risk_note": "数据丢失期间产出工件需全数复检"
+    },
+    "C_LEAK_JOINT": {
+      "name": "冷却管路接头老化渗漏",
+      "prob": 0.45,
+      "cost": "低",
+      "risk": "低",
+      "check_steps": [
+        "沿管路检查各快插接头与密封圈",
+        "更换老化密封圈与接头"
+      ],
+      "parts": []
+    },
+    "C_LEAK_TANK": {
+      "name": "水箱开裂 / 密封失效",
+      "prob": 0.3,
+      "cost": "中",
+      "risk": "中",
+      "check_steps": [
+        "排空检查水箱焊缝与密封条",
+        "开裂水箱修补或更换"
+      ],
+      "parts": []
+    },
+    "C_LEAK_CONVEYOR": {
+      "name": "排屑器链板密封损坏渗漏",
+      "prob": 0.25,
+      "cost": "中",
+      "risk": "低",
+      "check_steps": [
+        "检查排屑器与机床结合面密封",
+        "更换密封条并紧固"
+      ],
+      "parts": [
+        "P_CHIP_CONVEYOR"
+      ]
     }
   },
   "parts": {
@@ -795,6 +1680,46 @@
       "name": "抗磨液压油",
       "model": "示例：L-HM 46",
       "note": "以液压站标牌指定油品为准"
+    },
+    "P_APC_BATTERY": {
+      "name": "绝对编码器电池",
+      "model": "示例：FANUC A98L-0001-0126",
+      "note": "以系统型号查电池手册为准"
+    },
+    "P_LIMIT_SWITCH": {
+      "name": "限位 / 原点开关",
+      "model": "示例：E4T 系列行程开关",
+      "note": "以安装尺寸与电气规格为准"
+    },
+    "P_CABINET_FAN": {
+      "name": "电柜风扇滤网组件",
+      "model": "示例：12038 风扇 + 可清洗滤网",
+      "note": "以电柜开孔尺寸为准"
+    },
+    "P_PULL_STUD": {
+      "name": "主轴拉钉",
+      "model": "示例：MAS-BT40 型拉钉",
+      "note": "以刀柄锥度规格为准"
+    },
+    "P_DISC_SPRING": {
+      "name": "拉刀碟形弹簧组",
+      "model": "示例：BT40 碟簧组",
+      "note": "以主轴型号查厂家手册为准"
+    },
+    "P_DOOR_SWITCH": {
+      "name": "安全门开关 / 门锁电磁铁",
+      "model": "示例：安全门开关带钥匙型",
+      "note": "以安全回路图为准"
+    },
+    "P_IO_MODULE": {
+      "name": "IO 通讯模块",
+      "model": "示例：FANUC I/O Unit",
+      "note": "以系统配置查模块手册为准"
+    },
+    "P_CHIP_CONVEYOR": {
+      "name": "排屑器链板 / 减速电机",
+      "model": "示例：链板式排屑器组件",
+      "note": "以排屑器铭牌为准"
     }
   }
 }

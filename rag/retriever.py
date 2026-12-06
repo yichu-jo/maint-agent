@@ -18,6 +18,32 @@ def _bigrams(text: str) -> list[str]:
     return [cleaned[i : i + 2] for i in range(len(cleaned) - 1)] or ([cleaned] if cleaned else [])
 
 
+def _chunk_text(text: str, size: int = CHUNK_SIZE) -> list[str]:
+    """按小节聚合文本块：以【小节】标题为界开新块，块满 size 截断，碎块并入相邻块。
+
+    保持"标题 + 正文"在同一块内，避免大语料下跨小节词汇互相串扰。
+    """
+    out: list[str] = []
+    buf = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("【") and buf:
+            out.append(buf)
+            buf = ""
+        buf += line + "\n"
+        if len("".join(buf.split())) >= size:
+            out.append(buf)
+            buf = ""
+    if buf.strip():
+        if out and len("".join(buf.split())) < 30:   # 碎块并入前一块，不丢内容
+            out[-1] += buf
+        else:
+            out.append(buf)
+    return [c for c in out if len("".join(c.split())) >= 30]
+
+
 class BM25Retriever:
     def __init__(self, corpus_dir: Path = CORPUS_DIR):
         self.chunks: list[dict] = []   # {"doc": 文件名, "text": 块内容, "tf": 词频, "len": 长度}
@@ -26,9 +52,9 @@ class BM25Retriever:
     def _build(self, corpus_dir: Path):
         for path in sorted(corpus_dir.glob("*.txt")):
             text = path.read_text(encoding="utf-8")
-            # 按段落聚合后切块，保持语义完整
-            for i in range(0, len(text), CHUNK_SIZE):
-                chunk = text[i : i + CHUNK_SIZE].strip()
+            # 按小节聚合后切块，保持语义完整
+            for chunk in _chunk_text(text):
+                chunk = chunk.strip()
                 if len(chunk) < 30:
                     continue
                 tokens = _bigrams(chunk)

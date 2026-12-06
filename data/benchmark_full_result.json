@@ -1,0 +1,1428 @@
+{
+ "generated_at": "2026-12-06 20:30",
+ "kg_scale": {
+  "faults": 30,
+  "causes": 94,
+  "parts": 17
+ },
+ "fault_match": {
+  "metrics": {
+   "total": 40,
+   "top1_accuracy": 96.9,
+   "negative_reject_rate": 100.0,
+   "by_category": {
+    "报警码": {
+     "total": 7,
+     "pass": 7,
+     "pass_rate": 100.0
+    },
+    "现象口语": {
+     "total": 19,
+     "pass": 18,
+     "pass_rate": 94.7
+    },
+    "变体表述": {
+     "total": 6,
+     "pass": 6,
+     "pass_rate": 100.0
+    },
+    "干扰拒判": {
+     "total": 8,
+     "pass": 8,
+     "pass_rate": 100.0
+    }
+   },
+   "avg_latency_ms": 0.28,
+   "max_latency_ms": 1.48,
+   "failures": [
+    {
+     "query": "孔径越加工越大，冷机后首件又合格了",
+     "expect": "F_SIZE_DRIFT",
+     "got": null,
+     "ok": false,
+     "cat": "现象口语",
+     "note": "热漂移案例口语"
+    }
+   ]
+  },
+  "cases": [
+   {
+    "query": "开机就报 431 报警，X 轴不动作",
+    "expect": "F_SERVO_OVERLOAD",
+    "got": "F_SERVO_OVERLOAD",
+    "ok": true,
+    "cat": "报警码",
+    "note": "431"
+   },
+   {
+    "query": "屏幕显示报警 432 伺服过载",
+    "expect": "F_SERVO_OVERLOAD",
+    "got": "F_SERVO_OVERLOAD",
+    "ok": true,
+    "cat": "报警码",
+    "note": "432"
+   },
+   {
+    "query": "报 X03 伺服过载，一动就报警",
+    "expect": "F_SERVO_OVERLOAD",
+    "got": "F_SERVO_OVERLOAD",
+    "ok": true,
+    "cat": "报警码",
+    "note": "X03"
+   },
+   {
+    "query": "报 506 润滑压力异常，导轨有点干",
+    "expect": "F_LUB_PRESSURE",
+    "got": "F_LUB_PRESSURE",
+    "ok": true,
+    "cat": "报警码",
+    "note": "506"
+   },
+   {
+    "query": "507 润滑单元报警了",
+    "expect": "F_LUB_PRESSURE",
+    "got": "F_LUB_PRESSURE",
+    "ok": true,
+    "cat": "报警码",
+    "note": "507"
+   },
+   {
+    "query": "主轴运行一小时后报 751 过热",
+    "expect": "F_SPINDLE_OVERHEAT",
+    "got": "F_SPINDLE_OVERHEAT",
+    "ok": true,
+    "cat": "报警码",
+    "note": "751"
+   },
+   {
+    "query": "752 主轴温度报警，外壳发烫",
+    "expect": "F_SPINDLE_OVERHEAT",
+    "got": "F_SPINDLE_OVERHEAT",
+    "ok": true,
+    "cat": "报警码",
+    "note": "752"
+   },
+   {
+    "query": "加工出来的零件尺寸慢慢变大，也没有报警提示",
+    "expect": "F_SIZE_DRIFT",
+    "got": "F_SIZE_DRIFT",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "尺寸漂移"
+   },
+   {
+    "query": "孔径越加工越大，冷机后首件又合格了",
+    "expect": "F_SIZE_DRIFT",
+    "got": null,
+    "ok": false,
+    "cat": "现象口语",
+    "note": "热漂移案例口语"
+   },
+   {
+    "query": "换刀换到一半机械手停住了，主轴也起不来",
+    "expect": "F_TOOLCHANGE_FAIL",
+    "got": "F_TOOLCHANGE_FAIL",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "换刀失败"
+   },
+   {
+    "query": "刀库卡刀了，机械手停在半途",
+    "expect": "F_TOOLCHANGE_FAIL",
+    "got": "F_TOOLCHANGE_FAIL",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "卡刀"
+   },
+   {
+    "query": "工作台移动时导轨那边吱吱响，还有停顿爬行",
+    "expect": "F_AXIS_NOISE",
+    "got": "F_AXIS_NOISE",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "轴异响"
+   },
+   {
+    "query": "X 轴低速走的时候一顿一顿的，还有异响",
+    "expect": "F_AXIS_NOISE",
+    "got": "F_AXIS_NOISE",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "爬行"
+   },
+   {
+    "query": "机床报气压不足，换刀和吹屑都没力了",
+    "expect": "F_AIR_PRESSURE",
+    "got": "F_AIR_PRESSURE",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "气源"
+   },
+   {
+    "query": "切削液喷不出来，液位看着也不低，加工区温度上来了",
+    "expect": "F_COOLANT_LOW",
+    "got": "F_COOLANT_LOW",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "冷却液"
+   },
+   {
+    "query": "喷淋压力明显变小，工件上粘屑",
+    "expect": "F_COOLANT_LOW",
+    "got": "F_COOLANT_LOW",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "喷嘴堵塞口语"
+   },
+   {
+    "query": "刀架转过去之后锁不紧，程序提示刀号错误",
+    "expect": "F_TURRET_INDEX",
+    "got": "F_TURRET_INDEX",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "刀架转位"
+   },
+   {
+    "query": "电动刀架转位后偶尔不到位，重试又能过",
+    "expect": "F_TURRET_INDEX",
+    "got": "F_TURRET_INDEX",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "转位间歇"
+   },
+   {
+    "query": "卡盘夹不住工件，夹紧压力上不来",
+    "expect": "F_CHUCK_CLAMP",
+    "got": "F_CHUCK_CLAMP",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "卡盘"
+   },
+   {
+    "query": "程序拒绝启动，说卡盘夹紧信号异常",
+    "expect": "F_CHUCK_CLAMP",
+    "got": "F_CHUCK_CLAMP",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "夹紧信号"
+   },
+   {
+    "query": "主轴有异响，加工精度也下降了",
+    "expect": "F_REFLOW_001",
+    "got": "F_REFLOW_001",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "回流故障1"
+   },
+   {
+    "query": "切削液闻着发臭，工件表面有点生锈",
+    "expect": "F_REFLOW_002",
+    "got": "F_REFLOW_002",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "回流故障2"
+   },
+   {
+    "query": "液压站压力飘忽不定，卡盘夹紧力一会儿大一会儿小",
+    "expect": [
+     "F_REFLOW_003",
+     "F_CHUCK_CLAMP"
+    ],
+    "got": "F_CHUCK_CLAMP",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "歧义：两故障均合理"
+   },
+   {
+    "query": "导轨润滑压力上不去，怕把丝杠拉伤",
+    "expect": "F_LUB_PRESSURE",
+    "got": "F_LUB_PRESSURE",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "润滑口语"
+   },
+   {
+    "query": "主轴烫手，温度有点高",
+    "expect": "F_SPINDLE_OVERHEAT",
+    "got": "F_SPINDLE_OVERHEAT",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "主轴过热口语"
+   },
+   {
+    "query": "X 轴电机好像过载了，转不动还伴着异响",
+    "expect": "F_SERVO_OVERLOAD",
+    "got": "F_SERVO_OVERLOAD",
+    "ok": true,
+    "cat": "现象口语",
+    "note": "过载口语"
+   },
+   {
+    "query": "润划系统压力异常怎么回事",
+    "expect": "F_LUB_PRESSURE",
+    "got": "F_LUB_PRESSURE",
+    "ok": true,
+    "cat": "变体表述",
+    "note": "错字：润划"
+   },
+   {
+    "query": "换刀失败 / 刀库卡住怎么处理",
+    "expect": "F_TOOLCHANGE_FAIL",
+    "got": "F_TOOLCHANGE_FAIL",
+    "ok": true,
+    "cat": "变体表述",
+    "note": "卡住变体"
+   },
+   {
+    "query": "加工尺寸老是不稳定，超差了",
+    "expect": "F_SIZE_DRIFT",
+    "got": "F_SIZE_DRIFT",
+    "ok": true,
+    "cat": "变体表述",
+    "note": "超差变体"
+   },
+   {
+    "query": "气源报警了，气压上不去",
+    "expect": "F_AIR_PRESSURE",
+    "got": "F_AIR_PRESSURE",
+    "ok": true,
+    "cat": "变体表述",
+    "note": "气源报警"
+   },
+   {
+    "query": "冷却液液位低了要加吗",
+    "expect": "F_COOLANT_LOW",
+    "got": "F_COOLANT_LOW",
+    "ok": true,
+    "cat": "变体表述",
+    "note": "液位"
+   },
+   {
+    "query": "卡盘夹紧不行了，压力低",
+    "expect": "F_CHUCK_CLAMP",
+    "got": "F_CHUCK_CLAMP",
+    "ok": true,
+    "cat": "变体表述",
+    "note": "夹紧口语"
+   },
+   {
+    "query": "今天车间温度怎么样",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "无关句"
+   },
+   {
+    "query": "帮我查一下 7014C 轴承的库存",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "备件查询"
+   },
+   {
+    "query": "机房编号是 7510，去那边集合",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "子串陷阱 7510"
+   },
+   {
+    "query": "把参数 4320 备份一下",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "子串陷阱 4320"
+   },
+   {
+    "query": "查一下主轴库存还剩几个",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "单关键词不足阈值"
+   },
+   {
+    "query": "明天上午九点开班前会",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "无关句"
+   },
+   {
+    "query": "上个月的维修工单帮我汇总一下",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "工单查询"
+   },
+   {
+    "query": "X 轴的行程上限参数是多少",
+    "expect": null,
+    "got": null,
+    "ok": true,
+    "cat": "干扰拒判",
+    "note": "参数查询"
+   }
+  ]
+ },
+ "rag_retrieval": {
+  "metrics": {
+   "total": 35,
+   "doc_recall_at_1": 88.6,
+   "doc_recall_at_3": 100.0,
+   "anchor_hit_rate_top1": 94.3,
+   "anchor_hit_rate_top3": 100.0,
+   "avg_latency_ms": 0.05,
+   "recall1_misses": [
+    {
+     "query": "主轴过热滤网堵塞那次怎么解决的",
+     "expect_doc": [
+      "repair_history.txt"
+     ],
+     "got_docs": [
+      "manual_alarm_codes.txt",
+      "manual_alarm_codes_ext.txt",
+      "repair_history.txt"
+     ],
+     "recall1": false,
+     "recall3": true,
+     "anchor_top1": true,
+     "anchor_top3": true,
+     "note": "案例意图词（已知短板）"
+    },
+    {
+     "query": "卡盘液压油不足那次维修",
+     "expect_doc": [
+      "repair_history.txt"
+     ],
+     "got_docs": [
+      "manual_alarm_codes.txt",
+      "repair_history.txt",
+      "manual_alarm_codes.txt"
+     ],
+     "recall1": false,
+     "recall3": true,
+     "anchor_top1": false,
+     "anchor_top3": true,
+     "note": "案例意图词（已知短板）"
+    },
+    {
+     "query": "热变形漂移的维修案例",
+     "expect_doc": [
+      "repair_history.txt"
+     ],
+     "got_docs": [
+      "manual_alarm_codes.txt",
+      "repair_history.txt",
+      "manual_alarm_codes.txt"
+     ],
+     "recall1": false,
+     "recall3": true,
+     "anchor_top1": false,
+     "anchor_top3": true,
+     "note": "案例意图词（已知短板）"
+    },
+    {
+     "query": "对刀仪测量不准的维修记录",
+     "expect_doc": [
+      "repair_history_ext.txt"
+     ],
+     "got_docs": [
+      "manual_alarm_codes_ext.txt",
+      "repair_history_ext.txt",
+      "maintenance_general.txt"
+     ],
+     "recall1": false,
+     "recall3": true,
+     "anchor_top1": true,
+     "anchor_top3": true,
+     "note": "对刀案例"
+    }
+   ],
+   "failures": []
+  },
+  "cases": [
+   {
+    "query": "431 报警是什么原因",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "repair_history_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "过载报警"
+   },
+   {
+    "query": "主轴过热怎么排查",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "现象查原因→手册"
+   },
+   {
+    "query": "换刀失败一般是什么原因",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes_ext.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "换刀手册"
+   },
+   {
+    "query": "刀架转位不到位怎么办",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "repair_history.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "刀架手册"
+   },
+   {
+    "query": "卡盘夹紧异常怎么处理",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "maintenance_general.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "卡盘手册"
+   },
+   {
+    "query": "气源压力低是什么原因",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes.txt",
+     "repair_history.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "气源手册"
+   },
+   {
+    "query": "冷却液喷淋压力不足",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "repair_history_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "冷却手册"
+   },
+   {
+    "query": "进给轴异响爬行怎么处理",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "异响手册"
+   },
+   {
+    "query": "尺寸漂移没有报警怎么查",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "漂移手册"
+   },
+   {
+    "query": "电气检查前要注意什么安全",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "maintenance_general.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "安全规范"
+   },
+   {
+    "query": "修改参数前要注意什么",
+    "expect_doc": [
+     "manual_alarm_codes.txt",
+     "maintenance_general.txt"
+    ],
+    "got_docs": [
+     "maintenance_general.txt",
+     "manual_alarm_codes_ext.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "两本规范均正确答案"
+   },
+   {
+    "query": "上次润滑泵坏了是怎么修的",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "repair_history.txt",
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "润滑泵案例"
+   },
+   {
+    "query": "编码器线缆破损那次的维修记录",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "repair_history.txt",
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "线缆案例"
+   },
+   {
+    "query": "主轴过热滤网堵塞那次怎么解决的",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes_ext.txt",
+     "repair_history.txt"
+    ],
+    "recall1": false,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "案例意图词（已知短板）"
+   },
+   {
+    "query": "上午气压不足间歇失效的记录",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "repair_history.txt",
+     "manual_alarm_codes.txt",
+     "repair_history.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "气源案例"
+   },
+   {
+    "query": "冷却泵叶轮被切屑缠绕",
+    "expect_doc": [
+     "manual_alarm_codes.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "repair_history_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "现象查原因→手册"
+   },
+   {
+    "query": "卡盘液压油不足那次维修",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": false,
+    "recall3": true,
+    "anchor_top1": false,
+    "anchor_top3": true,
+    "note": "案例意图词（已知短板）"
+   },
+   {
+    "query": "热变形漂移的维修案例",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes.txt",
+     "repair_history.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": false,
+    "recall3": true,
+    "anchor_top1": false,
+    "anchor_top3": true,
+    "note": "案例意图词（已知短板）"
+   },
+   {
+    "query": "丝杠支撑轴承磨损更换记录",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "repair_history.txt",
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "丝杠轴承案例"
+   },
+   {
+    "query": "主轴掉刀警告怎么回事",
+    "expect_doc": [
+     "manual_alarm_codes_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history.txt",
+     "repair_history_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "原因问询→扩展手册"
+   },
+   {
+    "query": "刀架离合器磨损的维修记录",
+    "expect_doc": [
+     "repair_history.txt"
+    ],
+    "got_docs": [
+     "repair_history.txt",
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "离合器案例"
+   },
+   {
+    "query": "每天开机前要点检哪些项目",
+    "expect_doc": [
+     "vmc850_maintenance.txt"
+    ],
+    "got_docs": [
+     "vmc850_maintenance.txt",
+     "repair_history.txt",
+     "repair_history.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "每日点检"
+   },
+   {
+    "query": "每周点检内容有哪些",
+    "expect_doc": [
+     "vmc850_maintenance.txt"
+    ],
+    "got_docs": [
+     "vmc850_maintenance.txt",
+     "repair_history.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "每周点检"
+   },
+   {
+    "query": "主轴端面跳动的标准是多少",
+    "expect_doc": [
+     "vmc850_maintenance.txt",
+     "maintenance_general.txt"
+    ],
+    "got_docs": [
+     "maintenance_general.txt",
+     "vmc850_maintenance.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "两本规范均含基准"
+   },
+   {
+    "query": "切削液多久更换一次",
+    "expect_doc": [
+     "vmc850_maintenance.txt"
+    ],
+    "got_docs": [
+     "vmc850_maintenance.txt",
+     "maintenance_general.txt",
+     "repair_history.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "切削液更换"
+   },
+   {
+    "query": "电柜滤网怎么保养",
+    "expect_doc": [
+     "vmc850_maintenance.txt"
+    ],
+    "got_docs": [
+     "vmc850_maintenance.txt",
+     "maintenance_general.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "滤网保养"
+   },
+   {
+    "query": "编码器通讯异常是什么原因",
+    "expect_doc": [
+     "manual_alarm_codes_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "编码器手册"
+   },
+   {
+    "query": "电柜过热怎么处理",
+    "expect_doc": [
+     "manual_alarm_codes_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
+     "maintenance_general.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "电柜手册"
+   },
+   {
+    "query": "排屑器过载怎么处理",
+    "expect_doc": [
+     "manual_alarm_codes_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
+     "manual_alarm_codes_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "排屑手册"
+   },
+   {
+    "query": "数据丢失了怎么恢复",
+    "expect_doc": [
+     "manual_alarm_codes_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
+     "maintenance_general.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "数据手册"
+   },
+   {
+    "query": "安全门连锁失效怎么修",
+    "expect_doc": [
+     "manual_alarm_codes_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
+     "maintenance_general.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "连锁手册"
+   },
+   {
+    "query": "系统电池多久换一次",
+    "expect_doc": [
+     "maintenance_general.txt"
+    ],
+    "got_docs": [
+     "maintenance_general.txt",
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "电池更换"
+   },
+   {
+    "query": "反向间隙基准多久对比一次",
+    "expect_doc": [
+     "maintenance_general.txt"
+    ],
+    "got_docs": [
+     "maintenance_general.txt",
+     "maintenance_general.txt",
+     "manual_alarm_codes.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "精度基准"
+   },
+   {
+    "query": "拖链线缆磨损那次怎么处理",
+    "expect_doc": [
+     "repair_history_ext.txt"
+    ],
+    "got_docs": [
+     "repair_history_ext.txt",
+     "repair_history.txt",
+     "maintenance_general.txt"
+    ],
+    "recall1": true,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "新案例"
+   },
+   {
+    "query": "对刀仪测量不准的维修记录",
+    "expect_doc": [
+     "repair_history_ext.txt"
+    ],
+    "got_docs": [
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
+     "maintenance_general.txt"
+    ],
+    "recall1": false,
+    "recall3": true,
+    "anchor_top1": true,
+    "anchor_top3": true,
+    "note": "对刀案例"
+   }
+  ]
+ },
+ "pipeline_e2e": {
+  "metrics": {
+   "scenarios": 30,
+   "match_ok": 30,
+   "rank_cost_gate_violation": 0,
+   "rank_nonempty": 30,
+   "steps_complete": 30,
+   "fsm_full_pass": 30,
+   "anti_jump_block": 30,
+   "anti_jump_tried": 30,
+   "high_risk_block": 8,
+   "high_risk_tried": 8,
+   "finished_ok": 30,
+   "total_causes": 94,
+   "total_steps": 80,
+   "avg_match_ms": 0.25,
+   "avg_rank_ms": 0.01,
+   "avg_causes_per_fault": 3.1,
+   "avg_steps_per_cause": 0.9
+  },
+  "detail": [
+   {
+    "fault": "F_SERVO_OVERLOAD",
+    "name": "伺服电机过载",
+    "query": "开机就报 431 报警，X 轴不动作",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 10,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_LUB_PRESSURE",
+    "name": "润滑系统压力异常",
+    "query": "报 506 润滑压力异常，导轨有点干",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 5,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_SPINDLE_OVERHEAT",
+    "name": "主轴过热",
+    "query": "主轴运行一小时后报 751 过热",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 2,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_SIZE_DRIFT",
+    "name": "加工尺寸漂移",
+    "query": "加工出来的零件尺寸慢慢变大，也没有报警提示",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_TOOLCHANGE_FAIL",
+    "name": "换刀失败 / 刀库卡刀",
+    "query": "换刀换到一半机械手停住了，主轴也起不来",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_AXIS_NOISE",
+    "name": "进给轴异响 / 爬行",
+    "query": "工作台移动时导轨那边吱吱响，还有停顿爬行",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_AIR_PRESSURE",
+    "name": "气源压力异常",
+    "query": "机床报气压不足，换刀和吹屑都没力了",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 4,
+    "fsm_steps": 4,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_COOLANT_LOW",
+    "name": "冷却液液位 / 供给异常",
+    "query": "切削液喷不出来，液位看着也不低，加工区温度上来了",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 4,
+    "fsm_steps": 4,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_TURRET_INDEX",
+    "name": "刀架转位不到位",
+    "query": "刀架转过去之后锁不紧，程序提示刀号错误",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_CHUCK_CLAMP",
+    "name": "卡盘夹紧异常",
+    "query": "卡盘夹不住工件，夹紧压力上不来",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_REFLOW_001",
+    "name": "主轴异响（主轴轴承磨损）",
+    "query": "主轴有异响，加工精度也下降了",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 1,
+    "fsm_steps": 5,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_REFLOW_002",
+    "name": "切削液变质（异味/工件锈蚀）",
+    "query": "切削液闻着发臭，工件表面有点生锈",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 1,
+    "fsm_steps": 6,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_REFLOW_003",
+    "name": "液压站压力波动（夹紧力不稳）",
+    "query": "液压站压力波动，夹紧力不稳",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 1,
+    "fsm_steps": 5,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_ENCODER_ALARM",
+    "name": "编码器报警 / 位置检测异常",
+    "query": "报编码器通讯或脉冲编码器异常，位置反馈中断",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_REFER_RETURN",
+    "name": "参考点 / 原点返回异常",
+    "query": "回零报警或原点位置漂移，批量首件坐标不一致",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_OVERTRAVEL",
+    "name": "过行程 / 硬限位报警",
+    "query": "轴到达硬限位报警，坐标超出允许行程",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_SERVO_READY",
+    "name": "伺服驱动器未就绪 (V-READY OFF)",
+    "query": "开机或运行中报伺服准备未完成，轴无法使能",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_CABINET_OVERHEAT",
+    "name": "电柜过热 / 风扇报警",
+    "query": "电柜温度过高报警，夏季午后高发，可能伴随驱动报警",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_SPINDLE_VIBRATION",
+    "name": "主轴异常振动 / 加工振纹",
+    "query": "主轴运转振动偏大，加工表面出现规律振纹",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_TOOL_PULLFAIL",
+    "name": "掉刀警告 / 拉刀力不足",
+    "query": "主轴拉刀后偶发掉刀警告，伴随异响",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_LUB_FREQUENT",
+    "name": "润滑报警频繁 / 润滑间隔超时",
+    "query": "润滑报警一天内多次出现，或润滑间隔超时报警",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_CHIP_CONVEY",
+    "name": "排屑器过载 / 卡滞",
+    "query": "排屑器过载报警或链板停转，切屑堆积",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_DOOR_INTERLOCK",
+    "name": "安全门连锁报警",
+    "query": "防护门未关或连锁信号异常，程序禁止启动",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_COMM_LOSS",
+    "name": "IO / 通讯链路异常",
+    "query": "系统与 IO 或外设通讯中断报警，输入输出失效",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_PROBE",
+    "name": "对刀仪 / 测头异常",
+    "query": "对刀仪测量值不稳或报对刀超时，工件坐标系漂移",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_SPINDLE_ORIENT",
+    "name": "主轴定向异常 / 换刀碰刀",
+    "query": "主轴定向角度不稳，换刀时刀具与机械手磕碰",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_SURFACE_ROUGH",
+    "name": "表面粗糙度变差 / 让刀",
+    "query": "加工表面粗糙度明显变差，轮廓尺寸让刀",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_POWER_ABNORM",
+    "name": "电源 / 电压异常报警",
+    "query": "报进线电压异常或电源模块报警，偶发掉电重启",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_DATA_LOSS",
+    "name": "程序 / 参数数据丢失",
+    "query": "断电后程序或参数丢失，系统数据异常",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_COOLANT_LEAK",
+    "name": "冷却液泄漏",
+    "query": "机床周围出现冷却液渗漏，液位下降加快",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 2,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   }
+  ]
+ }
+}
