@@ -230,7 +230,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   <div class="panelbox" style="margin-top:14px"><h3>待办维保任务<span class="page-sub">7 天内到期 / 已逾期</span></h3><div id="dash-maint" class="maint-cards"></div></div>
   <div class="panelbox" style="margin-top:14px"><h3>设备台账</h3><div id="dash-devices" class="maint-cards"></div></div>
 
-  <div class="panelbox" style="margin-top:14px"><h3>📡 设备传感器实时数据<span class="page-sub">仿真 PLC 通道 · 每 3 秒刷新 · 异常自动告警到对话页</span></h3>
+  <div class="panelbox" style="margin-top:14px"><h3>📡 设备传感器实时数据<span class="page-sub" id="plc-mode">Modbus TCP 通道 · 每 3 秒刷新 · 异常自动告警到对话页</span></h3>
     <div id="sensor-grid" class="sensor-grid"></div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button class="btn" onclick="injectDemo('VMC850','chuck_pressure')">▶ 模拟：VMC850 卡盘压力异常</button>
@@ -358,6 +358,16 @@ async function loadSensors() {
           `<div class="sensor-ev">${e.status === "active" ? "🔴" : "⚪"} ${e.time.slice(11)} ${e.device} ${e.metric_label}${e.compare}（${e.value} ${e.unit}，正常 ${e.normal[0]}–${e.normal[1]}）${e.status === "active" ? "" : " · 已恢复"}</div>`
         ).join("")
       : `<div class="page-sub" style="margin-top:8px">暂无告警 · 数据全部正常</div>`;
+    const modeTag = $("plc-mode");
+    if (modeTag && d.plc) {
+      const map = {
+        "modbus-loopback": `Modbus TCP 回路 ${d.plc.endpoint} · ${d.plc.registers} 个保持寄存器`,
+        "modbus-external": `Modbus TCP 外部 PLC ${d.plc.endpoint}`,
+        "modbus-degraded": `Modbus 读取降级，仿真值兜底（持续重试）`,
+        "sim": "仿真直连（协议层未启用）",
+      };
+      modeTag.textContent = `数据源：${map[d.plc.mode] || d.plc.mode} · 每 3 秒刷新 · 异常自动告警到对话页`;
+    }
   } catch (e) { /* 忽略 */ }
 }
 async function injectDemo(dev, mk) {

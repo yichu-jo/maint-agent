@@ -311,13 +311,15 @@ def vision_analyze():
 # ---------- 传感器仿真（PLC 数据对接演示通道） ----------
 
 import sensors as sensor_hub  # noqa: E402
+import plc_link as plc_hub  # noqa: E402
 
 
 @app.get("/api/sensors")
 def api_sensors():
-    """实时读数 + 最近告警事件（仪表盘传感器面板）。"""
+    """实时读数 + 最近告警事件 + 协议层状态（仪表盘传感器面板）。"""
     sensor_hub.ensure_started()
-    return jsonify({"readings": sensor_hub.readings(), "events": sensor_hub.events(12)})
+    return jsonify({"readings": sensor_hub.readings(), "events": sensor_hub.events(12),
+                    "plc": plc_hub.status()})
 
 
 @app.post("/api/sensors/inject")

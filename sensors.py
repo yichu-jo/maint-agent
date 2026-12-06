@@ -9,11 +9,14 @@
 """
 import json
 import math
+import os
 import random
 import threading
 from datetime import datetime
 from pathlib import Path
 from time import time
+
+import plc_link as plc
 
 DATA_DIR = Path(__file__).parent / "data"
 EVENTS_FILE = DATA_DIR / "sensor_events.json"
@@ -92,9 +95,16 @@ def _raise_event(dev, mk, value, kind):
 
 
 def _tick(overrides=None):
-    """采样一次。overrides: {(device, metric): value} 供测试注入确定性读数。"""
+    """采样一次。overrides: {(device, metric): value} 供测试注入确定性读数。
+
+    数据链路：仿真物理产生原始值 → 写入 Modbus 保持寄存器 → 经标准 Modbus TCP
+    读回 → 阈值监控/事件引擎（外部 PLC 模式下第 2、3 步读的是真实寄存器）。
+    协议读取失败时自动用仿真值兜底，演示永不中断。
+    """
     overrides = overrides or {}
     now = datetime.now().strftime("%H:%M:%S")
+    # 1) 生成原始读数（自然波动 or 异常工况），测试注入值优先
+    raw = {}
     for dev, metrics in DEVICES.items():
         for mk in metrics:
             meta = METRICS[mk]
@@ -110,7 +120,16 @@ def _tick(overrides=None):
                     _episode[key] = {"left": random.randint(*EPISODE_LEN), "kind": meta["dir"]}
                     _episode[key]["left"] -= 1
                 value = _normal_value(meta)
-            value = overrides.get(key, value)
+            raw[key] = overrides.get(key, value)
+    # 2) 协议回路：写寄存器 → Modbus TCP 读回（失败兜底用仿真值）
+    plc.push_values(raw)
+    final = plc.read_all() or raw
+    # 3) 阈值判定 → 告警事件 → 读数落盘
+    for dev, metrics in DEVICES.items():
+        for mk in metrics:
+            meta = METRICS[mk]
+            key = (dev, mk)
+            value = final.get(key, raw[key])
             ok = meta["normal"][0] <= value <= meta["normal"][1]
             _readings[dev][mk] = {"label": meta["label"], "v": round(value, 1), "unit": meta["unit"], "ok": ok, "t": now}
             if not ok:
@@ -164,7 +183,7 @@ def _loop():
 
 
 def ensure_started():
-    """启动仿真线程（幂等）。"""
+    """启动仿真线程与 Modbus 协议层（幂等）。"""
     global _started
     with _lock:
         if _started:
@@ -172,6 +191,9 @@ def ensure_started():
         _started = True
         _load_events()
     threading.Thread(target=_loop, daemon=True, name="sensor-sim").start()
+    if not os.environ.get("MAINT_MODBUS_DISABLE"):
+        plc.setup(DEVICES, METRICS)
+        plc.ensure_started()
 
 
 def readings():
@@ -218,7 +240,7 @@ def undelivered_for(sid):
 
 
 def reset_for_test():
-    """测试用：清空状态并关闭持久化。"""
+    """测试用：清空状态并关闭持久化与协议层。"""
     global _started, _persist, _readings
     with _lock:
         _started = True  # 阻止 ensure_started 起线程
@@ -229,3 +251,4 @@ def reset_for_test():
         _episode.clear()
         _events.clear()
         _delivered.clear()
+    plc.reset_for_test()
