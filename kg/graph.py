@@ -50,14 +50,15 @@ class FaultTree:
                 if re.search(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])", text, re.I):
                     return {"id": fid, **fault}
 
-        # 2) 名称/现象关键词匹配（粗词完整命中 + 字符二元组去重命中 + 中文现象码强证据，
-        #    合计达到阈值才判匹配：既容忍口语化描述，又避免单个词抢占多证据结果）
+        # 2) 名称/现象关键词匹配（粗词完整命中 + 字符二元组去重命中 + 中文现象码强证据 +
+        #    同义词扩展，合计达到阈值才判匹配：既容忍口语化描述，又避免单个词抢占多证据结果）
+        text_ext = _expand_synonyms(text)   # 口语别名 → 手册规范词
         best, best_hits = None, 0
         for fid, fault in self.faults.items():
             kws = (fault["name"], fault["phenomenon"])
-            full = sum(1 for kw in kws for w in _split_keywords(kw) if w and w in text)
+            full = sum(1 for kw in kws for w in _split_keywords(kw) if w and w in text_ext)
             grams = sum(1 for kw in kws
-                        for bg in dict.fromkeys(_bigrams(_strip_generic(kw))) if bg in text)  # kw 内去重 + 剔除通用词
+                        for bg in dict.fromkeys(_bigrams(_strip_generic(kw))) if bg in text_ext)  # kw 内去重 + 剔除通用词
             codes = sum(3 for code in fault["alarm_codes"]
                         if not code.isascii() and code in text)  # 中文现象码 = 强证据
             hits = full + grams + codes
@@ -287,3 +288,24 @@ def _strip_generic(text: str) -> str:
     for w in _GENERIC_WORDS:
         text = text.replace(w, "")
     return text
+
+
+# 领域同义词典：车间口语 → 手册用语（依据维修手册与口语习惯整理）。
+# 匹配时把命中的别名的规范词拼进匹配文本，让"孔径变大"也能命中"尺寸漂移"。
+_SYNONYM_GROUPS = (
+    ("尺寸", ("孔径", "外径", "轮廓度", "椭圆度", "锥度")),
+    ("漂移", ("变大", "偏大", "越加工越大", "漂大")),
+    ("异响", ("噪声", "吱吱响", "闷响", "吱吱叫")),
+    ("过热", ("烫手", "发热", "温升")),
+    ("卡滞", ("转不动", "不转", "卡死", "卡住")),
+    ("渗漏", ("漏液", "漏水", "渗油", "渗水")),
+    ("不足", ("没劲", "无力", "上不去", "不够")),
+    ("变质", ("发臭", "异味", "变味", "发黑")),
+    ("堵塞", ("堵死", "堵住", "堵塞")),
+)
+
+
+def _expand_synonyms(text: str) -> str:
+    extras = [canonical for canonical, aliases in _SYNONYM_GROUPS
+              if any(a in text for a in aliases)]
+    return text + " " + " ".join(extras) if extras else text

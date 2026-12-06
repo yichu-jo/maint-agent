@@ -45,6 +45,7 @@ _mode = "sim"              # sim | modbus-loopback | modbus-external | modbus-de
 _failures = 0
 _last_error = ""
 _server_thread = None
+_srv_socket = None       # 监听 socket（reset 时关闭，保证测试环境封闭）
 
 
 # ---------- Modbus TCP 协议编解码（精简实现） ----------
@@ -113,11 +114,13 @@ def _recv_exact(conn: socket.socket, n: int) -> bytes | None:
 
 
 def _server_loop():
+    global _srv_socket
     try:
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind((SERVER_HOST, SERVER_PORT))
         srv.listen(5)
+        _srv_socket = srv
     except OSError as e:
         _note(f"服务端启动失败({e})，退回仿真直连")
         return
@@ -125,7 +128,7 @@ def _server_loop():
         try:
             conn, _addr = srv.accept()
         except OSError:
-            return
+            return   # 监听 socket 被关闭（reset），线程退出
         threading.Thread(target=_serve_connection, args=(conn,), daemon=True).start()
 
 
@@ -272,8 +275,8 @@ def status() -> dict:
 
 
 def reset_for_test():
-    """测试用：禁用协议层并清空状态。"""
-    global _started, _disabled, _addr_of, _regs, _mode, _failures
+    """测试用：禁用协议层、关闭服务端监听并清空状态。"""
+    global _started, _disabled, _addr_of, _regs, _mode, _failures, _server_thread, _srv_socket
     with _lock:
         _started = True           # 阻止 ensure_started 起线程
         _disabled = True
@@ -281,3 +284,10 @@ def reset_for_test():
         _regs = []
         _mode = "sim"
         _failures = 0
+    if _srv_socket:               # 关闭监听 → accept 抛 OSError → 服务线程退出
+        try:
+            _srv_socket.close()
+        except OSError:
+            pass
+        _srv_socket = None
+    _server_thread = None

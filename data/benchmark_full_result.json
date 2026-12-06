@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-06 20:30",
+ "generated_at": "2026-12-06 21:37",
  "kg_scale": {
   "faults": 30,
   "causes": 94,
@@ -8,7 +8,7 @@
  "fault_match": {
   "metrics": {
    "total": 40,
-   "top1_accuracy": 96.9,
+   "top1_accuracy": 100.0,
    "negative_reject_rate": 100.0,
    "by_category": {
     "报警码": {
@@ -18,8 +18,8 @@
     },
     "现象口语": {
      "total": 19,
-     "pass": 18,
-     "pass_rate": 94.7
+     "pass": 19,
+     "pass_rate": 100.0
     },
     "变体表述": {
      "total": 6,
@@ -32,18 +32,9 @@
      "pass_rate": 100.0
     }
    },
-   "avg_latency_ms": 0.28,
+   "avg_latency_ms": 0.33,
    "max_latency_ms": 1.48,
-   "failures": [
-    {
-     "query": "孔径越加工越大，冷机后首件又合格了",
-     "expect": "F_SIZE_DRIFT",
-     "got": null,
-     "ok": false,
-     "cat": "现象口语",
-     "note": "热漂移案例口语"
-    }
-   ]
+   "failures": []
   },
   "cases": [
    {
@@ -113,8 +104,8 @@
    {
     "query": "孔径越加工越大，冷机后首件又合格了",
     "expect": "F_SIZE_DRIFT",
-    "got": null,
-    "ok": false,
+    "got": "F_SIZE_DRIFT",
+    "ok": true,
     "cat": "现象口语",
     "note": "热漂移案例口语"
    },
@@ -374,77 +365,12 @@
  "rag_retrieval": {
   "metrics": {
    "total": 35,
-   "doc_recall_at_1": 88.6,
+   "doc_recall_at_1": 100.0,
    "doc_recall_at_3": 100.0,
-   "anchor_hit_rate_top1": 94.3,
+   "anchor_hit_rate_top1": 100.0,
    "anchor_hit_rate_top3": 100.0,
-   "avg_latency_ms": 0.05,
-   "recall1_misses": [
-    {
-     "query": "主轴过热滤网堵塞那次怎么解决的",
-     "expect_doc": [
-      "repair_history.txt"
-     ],
-     "got_docs": [
-      "manual_alarm_codes.txt",
-      "manual_alarm_codes_ext.txt",
-      "repair_history.txt"
-     ],
-     "recall1": false,
-     "recall3": true,
-     "anchor_top1": true,
-     "anchor_top3": true,
-     "note": "案例意图词（已知短板）"
-    },
-    {
-     "query": "卡盘液压油不足那次维修",
-     "expect_doc": [
-      "repair_history.txt"
-     ],
-     "got_docs": [
-      "manual_alarm_codes.txt",
-      "repair_history.txt",
-      "manual_alarm_codes.txt"
-     ],
-     "recall1": false,
-     "recall3": true,
-     "anchor_top1": false,
-     "anchor_top3": true,
-     "note": "案例意图词（已知短板）"
-    },
-    {
-     "query": "热变形漂移的维修案例",
-     "expect_doc": [
-      "repair_history.txt"
-     ],
-     "got_docs": [
-      "manual_alarm_codes.txt",
-      "repair_history.txt",
-      "manual_alarm_codes.txt"
-     ],
-     "recall1": false,
-     "recall3": true,
-     "anchor_top1": false,
-     "anchor_top3": true,
-     "note": "案例意图词（已知短板）"
-    },
-    {
-     "query": "对刀仪测量不准的维修记录",
-     "expect_doc": [
-      "repair_history_ext.txt"
-     ],
-     "got_docs": [
-      "manual_alarm_codes_ext.txt",
-      "repair_history_ext.txt",
-      "maintenance_general.txt"
-     ],
-     "recall1": false,
-     "recall3": true,
-     "anchor_top1": true,
-     "anchor_top3": true,
-     "note": "对刀案例"
-    }
-   ],
+   "avg_latency_ms": 0.06,
+   "recall1_misses": [],
    "failures": []
   },
   "cases": [
@@ -456,7 +382,7 @@
     "got_docs": [
      "manual_alarm_codes.txt",
      "repair_history.txt",
-     "repair_history_ext.txt"
+     "manual_alarm_codes.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -471,7 +397,7 @@
     ],
     "got_docs": [
      "manual_alarm_codes.txt",
-     "repair_history.txt",
+     "manual_alarm_codes_ext.txt",
      "manual_alarm_codes_ext.txt"
     ],
     "recall1": true,
@@ -520,7 +446,7 @@
     "got_docs": [
      "manual_alarm_codes.txt",
      "repair_history.txt",
-     "maintenance_general.txt"
+     "manual_alarm_codes.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -536,7 +462,7 @@
     "got_docs": [
      "manual_alarm_codes.txt",
      "manual_alarm_codes.txt",
-     "repair_history.txt"
+     "manual_alarm_codes.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -552,7 +478,7 @@
     "got_docs": [
      "manual_alarm_codes.txt",
      "repair_history.txt",
-     "repair_history_ext.txt"
+     "manual_alarm_codes_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -567,8 +493,8 @@
     ],
     "got_docs": [
      "manual_alarm_codes.txt",
-     "repair_history.txt",
-     "manual_alarm_codes_ext.txt"
+     "manual_alarm_codes_ext.txt",
+     "repair_history.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -633,7 +559,7 @@
     "got_docs": [
      "repair_history.txt",
      "manual_alarm_codes.txt",
-     "manual_alarm_codes_ext.txt"
+     "repair_history_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -648,7 +574,7 @@
     ],
     "got_docs": [
      "repair_history.txt",
-     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt",
      "repair_history_ext.txt"
     ],
     "recall1": true,
@@ -663,11 +589,11 @@
      "repair_history.txt"
     ],
     "got_docs": [
+     "repair_history.txt",
      "manual_alarm_codes.txt",
-     "manual_alarm_codes_ext.txt",
-     "repair_history.txt"
+     "repair_history_ext.txt"
     ],
-    "recall1": false,
+    "recall1": true,
     "recall3": true,
     "anchor_top1": true,
     "anchor_top3": true,
@@ -680,8 +606,8 @@
     ],
     "got_docs": [
      "repair_history.txt",
-     "manual_alarm_codes.txt",
-     "repair_history.txt"
+     "repair_history.txt",
+     "repair_history_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -711,13 +637,13 @@
      "repair_history.txt"
     ],
     "got_docs": [
-     "manual_alarm_codes.txt",
      "repair_history.txt",
-     "manual_alarm_codes.txt"
+     "manual_alarm_codes.txt",
+     "repair_history.txt"
     ],
-    "recall1": false,
+    "recall1": true,
     "recall3": true,
-    "anchor_top1": false,
+    "anchor_top1": true,
     "anchor_top3": true,
     "note": "案例意图词（已知短板）"
    },
@@ -727,13 +653,13 @@
      "repair_history.txt"
     ],
     "got_docs": [
-     "manual_alarm_codes.txt",
      "repair_history.txt",
-     "manual_alarm_codes.txt"
+     "manual_alarm_codes.txt",
+     "repair_history_ext.txt"
     ],
-    "recall1": false,
+    "recall1": true,
     "recall3": true,
-    "anchor_top1": false,
+    "anchor_top1": true,
     "anchor_top3": true,
     "note": "案例意图词（已知短板）"
    },
@@ -744,7 +670,7 @@
     ],
     "got_docs": [
      "repair_history.txt",
-     "manual_alarm_codes.txt",
+     "vmc850_maintenance.txt",
      "manual_alarm_codes.txt"
     ],
     "recall1": true,
@@ -761,7 +687,7 @@
     "got_docs": [
      "manual_alarm_codes_ext.txt",
      "repair_history.txt",
-     "repair_history_ext.txt"
+     "manual_alarm_codes.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -777,7 +703,7 @@
     "got_docs": [
      "repair_history.txt",
      "manual_alarm_codes.txt",
-     "manual_alarm_codes.txt"
+     "repair_history.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -792,8 +718,8 @@
     ],
     "got_docs": [
      "vmc850_maintenance.txt",
-     "repair_history.txt",
-     "repair_history.txt"
+     "maintenance_general.txt",
+     "maintenance_general.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -808,8 +734,8 @@
     ],
     "got_docs": [
      "vmc850_maintenance.txt",
-     "repair_history.txt",
-     "manual_alarm_codes.txt"
+     "vmc850_maintenance.txt",
+     "vmc850_maintenance.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -842,7 +768,7 @@
     "got_docs": [
      "vmc850_maintenance.txt",
      "maintenance_general.txt",
-     "repair_history.txt"
+     "vmc850_maintenance.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -858,7 +784,7 @@
     "got_docs": [
      "vmc850_maintenance.txt",
      "maintenance_general.txt",
-     "manual_alarm_codes_ext.txt"
+     "vmc850_maintenance.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -873,7 +799,7 @@
     ],
     "got_docs": [
      "manual_alarm_codes_ext.txt",
-     "repair_history_ext.txt",
+     "manual_alarm_codes_ext.txt",
      "manual_alarm_codes_ext.txt"
     ],
     "recall1": true,
@@ -889,8 +815,8 @@
     ],
     "got_docs": [
      "manual_alarm_codes_ext.txt",
-     "repair_history_ext.txt",
-     "maintenance_general.txt"
+     "manual_alarm_codes.txt",
+     "manual_alarm_codes_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -905,8 +831,8 @@
     ],
     "got_docs": [
      "manual_alarm_codes_ext.txt",
-     "repair_history_ext.txt",
-     "manual_alarm_codes_ext.txt"
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -953,8 +879,8 @@
     ],
     "got_docs": [
      "maintenance_general.txt",
-     "manual_alarm_codes_ext.txt",
-     "repair_history_ext.txt"
+     "maintenance_general.txt",
+     "manual_alarm_codes_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -986,7 +912,7 @@
     "got_docs": [
      "repair_history_ext.txt",
      "repair_history.txt",
-     "maintenance_general.txt"
+     "manual_alarm_codes_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -1000,11 +926,11 @@
      "repair_history_ext.txt"
     ],
     "got_docs": [
-     "manual_alarm_codes_ext.txt",
      "repair_history_ext.txt",
-     "maintenance_general.txt"
+     "manual_alarm_codes_ext.txt",
+     "repair_history_ext.txt"
     ],
-    "recall1": false,
+    "recall1": true,
     "recall3": true,
     "anchor_top1": true,
     "anchor_top3": true,
@@ -1027,8 +953,8 @@
    "finished_ok": 30,
    "total_causes": 94,
    "total_steps": 80,
-   "avg_match_ms": 0.25,
-   "avg_rank_ms": 0.01,
+   "avg_match_ms": 0.28,
+   "avg_rank_ms": 0.02,
    "avg_causes_per_fault": 3.1,
    "avg_steps_per_cause": 0.9
   },
