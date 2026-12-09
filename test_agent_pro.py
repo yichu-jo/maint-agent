@@ -246,6 +246,10 @@ class SecurityHardeningTests(unittest.TestCase):
             sess["user"] = {"username": role, "role": role, "display_name": role}
 
     def test_kg_write_endpoints_require_admin(self):
+        import shutil
+        import tempfile
+        import kg.graph as kg_graph
+
         self._login_as("worker")
         json_endpoints = [
             ("/api/kg/fault/delete", {"id": "F_NOT_EXIST"}),
@@ -262,14 +266,27 @@ class SecurityHardeningTests(unittest.TestCase):
             r = self.client.post(ep, data={})
             self.assertEqual(r.status_code, 403, f"worker 应被拦截：{ep}")
 
-        # 切到 admin 后不再返回 403
-        self._login_as("admin")
-        for ep, body in json_endpoints:
-            r = self.client.post(ep, json=body)
-            self.assertNotEqual(r.status_code, 403, f"admin 不应被拒：{ep}")
-        for ep in ("/api/kg/docs/upload", "/api/kg/import"):
-            r = self.client.post(ep, data={})
-            self.assertNotEqual(r.status_code, 403, f"admin 不应被拒：{ep}")
+        # 切到 admin 后不再返回 403（在临时沙盒中验证，不污染真实图谱）
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_kg = Path(tmpdir) / "fault_tree.json"
+            shutil.copy2(kg_graph.KG_PATH, tmp_kg)
+            orig_kg = webapp._KG
+            orig_ret = webapp._RETRIEVER
+            webapp._KG = None
+            webapp._RETRIEVER = None
+            try:
+                with patch.object(kg_graph, "KG_PATH", tmp_kg), \
+                     patch.object(webapp, "STATE_DIR", Path(tmpdir)):
+                    self._login_as("admin")
+                    for ep, body in json_endpoints:
+                        r = self.client.post(ep, json=body)
+                        self.assertNotEqual(r.status_code, 403, f"admin 不应被拒：{ep}")
+                    for ep in ("/api/kg/docs/upload", "/api/kg/import"):
+                        r = self.client.post(ep, data={})
+                        self.assertNotEqual(r.status_code, 403, f"admin 不应被拒：{ep}")
+            finally:
+                webapp._KG = orig_kg
+                webapp._RETRIEVER = orig_ret
 
     def test_upload_extension_whitelist_and_nosniff(self):
         self._login_as("worker")
