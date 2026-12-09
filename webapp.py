@@ -63,7 +63,7 @@ def access_gate():
     """登录后放行（账号或演示口令任一）；未登录一律跳登录页（健康检查除外）。"""
     if session.get("auth"):
         return None
-    if request.endpoint == "login" or request.path == "/api/health":
+    if request.path in ("/login", "/api/health"):
         return None
     return redirect("/login")
 

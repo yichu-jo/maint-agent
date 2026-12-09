@@ -57,6 +57,19 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(k1, k2)
         self.assertGreaterEqual(len(k1), 32)
 
+    def test_post_login_reaches_handler(self):
+        """回归：POST /login 不得被 access_gate 拦截（曾因按 endpoint 放行漏掉 login_submit）。"""
+        import webapp
+        c = webapp.app.test_client()
+        ok = c.post("/login", data={"username": "admin", "password": "admin123"})
+        self.assertEqual(ok.status_code, 302)
+        self.assertEqual(ok.headers.get("Location"), "/")          # 成功进首页
+        bad = c.post("/login", data={"username": "admin", "password": "wrong"})
+        self.assertEqual(bad.status_code, 302)
+        self.assertEqual(bad.headers.get("Location"), "/login?err=1")  # 失败带错误标记
+        home = c.get("/dashboard")                                     # 登录后能进业务页（不启动传感线程）
+        self.assertEqual(home.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
