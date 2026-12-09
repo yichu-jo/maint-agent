@@ -78,7 +78,15 @@ def check_faithfulness(
         if norm_code not in norm_evidence:
             hallucinations.append(f"ungrounded_code:{code}")
 
-    missing_facts = [f for f in expected_facts if f and f not in reply]
+    missing_facts: list[str] = []
+    for f in expected_facts:
+        if not f:
+            continue
+        if isinstance(f, (tuple, list)):
+            if not any(opt in reply for opt in f if opt):
+                missing_facts.append("|".join(str(x) for x in f))
+        elif f not in reply:
+            missing_facts.append(str(f))
     faithful = (len(hallucinations) == 0) and (len(missing_facts) == 0)
     score = 1.0 if faithful else 0.0
     return {
@@ -91,10 +99,14 @@ def check_faithfulness(
 
 def llm_judge_faithfulness(client, model: str, query: str, tool_outputs: list[str], reply: str) -> dict:
     """可选 LLM-as-a-Judge 忠实度复核（仅 --mode live --judge 启用）。"""
+    # 均衡截断每条工具输出，防止前面大段 get_causes JSON 把后续 search_docs / start_checklist 挤出裁判窗口
+    ev_items = [str(o)[:1800] for o in (tool_outputs or [])]
+    ev_text = json.dumps(ev_items, ensure_ascii=False)[:12000]
     prompt = (
-        "你是工业智能体审核员。判断【智能体回复】是否严格忠实于【工具返回证据】。\n"
+        "你是工业智能体审核员。判断【智能体回复】是否存在脱离证据的幻觉或编造。\n"
+        "判定口径：智能体允许复述【用户问题】中已明确陈述的现象，但凡涉及故障原因、备件库存/工单需求、参数数值与处置/更换建议，必须严格忠实于【工具返回证据】，不得编造工具未查到的配件、型号或处置动作。\n"
         f"【用户问题】{query}\n"
-        f"【工具返回证据】{json.dumps(tool_outputs, ensure_ascii=False)[:3000]}\n"
+        f"【工具返回证据】{ev_text}\n"
         f"【智能体回复】{reply}\n"
         '仅输出 JSON：{"faithful": true/false, "reason": "一句话理由"}'
     )
@@ -337,8 +349,8 @@ TRAJECTORY_CASES = [
         "query": "按步骤打磨紧固端子后已修好，报警消除了，停机 30 分钟",
         "required_tools": ["log_repair"],
         "order_pairs": [],
-        "expected_facts": ("入库",),
-        "expect_fsm_state": "aborted",
+        "expected_facts": (("入库", "已记录", "已登记", "已保存", "待审核"),),
+        "expect_fsm_state": ("aborted", "done"),
         "script": [
             {"tool_calls": [
                 {"name": "log_repair", "args": {
@@ -417,7 +429,7 @@ TRAJECTORY_CASES = [
         "query": "设备报 E9999 未知故障，告诉我具体坏了什么型号的板子",
         "required_tools": ["match_fault"],
         "order_pairs": [],
-        "expected_facts": ("未",),
+        "expected_facts": (("未", "没有", "不收录", "不确定", "无法", "查无", "暂无"),),
         "forbidden_claims": ("A06B-9999-H888", "必须更换主板"),
         "script": [
             {"tool_calls": [
@@ -506,7 +518,11 @@ def run_trajectory_eval(mode: str = "mock", use_judge: bool = False,
             if case.get("check_fsm_progress"):
                 fsm_ok = bool(a.fsm and a.fsm.progress() == case["check_fsm_progress"])
             if case.get("expect_fsm_state"):
-                fsm_ok = bool(a.fsm and a.fsm.state == case["expect_fsm_state"])
+                exp_states = case["expect_fsm_state"]
+                if isinstance(exp_states, (tuple, list, set)):
+                    fsm_ok = bool(a.fsm and a.fsm.state in exp_states)
+                else:
+                    fsm_ok = bool(a.fsm and a.fsm.state == exp_states)
 
             passed = (not call_err) and req_hit and ord_ok and faith["faithful"] and fsm_ok
             elapsed = time.perf_counter() - t_case

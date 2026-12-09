@@ -31,6 +31,21 @@ class FaithfulnessCheckerTests(unittest.TestCase):
         self.assertFalse(res["faithful"])
         self.assertTrue(any("A06B-9999-H888" in h for h in res["hallucinations"]))
 
+    def test_expected_facts_synonym_group(self):
+        ok = eval_agent.check_faithfulness(
+            reply="当前故障图谱和手册均没有收录 E9999 报警，不确定损坏部件。",
+            tool_outputs=["故障树中未匹配到该故障。"],
+            expected_facts=(("未", "没有", "不确定"),),
+        )
+        self.assertTrue(ok["faithful"])
+        bad = eval_agent.check_faithfulness(
+            reply="建议直接试机。",
+            tool_outputs=["故障树中未匹配到该故障。"],
+            expected_facts=(("未", "没有", "不确定"),),
+        )
+        self.assertFalse(bad["faithful"])
+        self.assertEqual(bad["missing_facts"], ["未|没有|不确定"])
+
 
 class TrajectoryEvalTests(unittest.TestCase):
     def test_mock_trajectory_15_scenarios_pass_and_sandbox_isolated(self):
