@@ -21,6 +21,10 @@ header .status { margin-left: auto; font-size: 12px; color: var(--brand2); displ
 header .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--brand2); }
 header .reset-btn { margin-left: 14px; font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 header .reset-btn:hover { color: var(--brand2); border-color: var(--brand); }
+header .user-badge { margin-left: 10px; font-size: 12px; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 11px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+header .user-badge.admin { border-color: rgba(46,168,108,.55); color: var(--brand2); }
+header .logout-link { margin-left: 6px; font-size: 12px; color: var(--muted); text-decoration: none; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
+header .logout-link:hover { color: #f08c8c; border-color: var(--danger); }
 main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
 /* 左侧对话区 */
 .chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
@@ -230,6 +234,8 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
     <a class="active" href="/kgadmin">图谱管理</a>
   </nav>
   <div class="status">服务运行中</div>
+  <span class="user-badge" id="userBadge" title="当前登录账号"></span>
+  <a class="logout-link" href="/logout">退出</a>
   
 </header>
 <section class="view active" id="view-kg">
@@ -814,6 +820,15 @@ function renderVersions() {
 // 搜索框：输入即时高亮命中节点，回车定位到第一个命中
 $("kg-search").addEventListener("input", kgApplySearch);
 $("kg-search").addEventListener("keydown", ev => { if (ev.key === "Enter") kgSearchJump(); });
+function loadMe() {
+  fetch("/api/me").then(r => r.ok ? r.json() : null).then(u => {
+    const b = $("userBadge");
+    if (!b || !u) return;
+    b.className = "user-badge" + (u.role === "admin" ? " admin" : "");
+    b.textContent = (u.role === "admin" ? "🛡 管理员 · " : "👷 工人 · ") + (u.display_name || u.username || "访客");
+  }).catch(() => {});
+}
+loadMe();
 initKgView();
 loadKg();
 </script>

@@ -20,6 +20,7 @@ from functools import wraps
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session, stream_with_context
+from flask.sessions import SecureCookieSessionInterface
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -109,6 +110,34 @@ def _reload_knowledge():
 ACCESS_PASS = os.environ.get("MAINT_AGENT_PASS", "maint2026")
 auth_hub.ensure_seed()                      # 首次启动播种 admin/worker 默认账号
 app.secret_key = auth_hub.load_secret_key()  # 持久化 secret_key：重启不掉线
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+
+def _is_https_request() -> bool:
+    """判断是否经 HTTPS（或反向代理 HTTPS）访问，用于启用跨站 iframe Cookie 属性。"""
+    if request.is_secure:
+        return True
+    xfp = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    if xfp == "https":
+        return True
+    return os.environ.get("MAINT_IFRAME_COOKIES", "").strip().lower() in ("1", "true", "yes")
+
+
+class _IframeAwareSessionInterface(SecureCookieSessionInterface):
+    """在 HTTPS（含魔搭反代 HTTPS）下自动下发 SameSite=None; Secure; Partitioned 会话 Cookie。"""
+
+    def get_cookie_samesite(self, flask_app):
+        return "None" if _is_https_request() else super().get_cookie_samesite(flask_app)
+
+    def get_cookie_secure(self, flask_app):
+        return True if _is_https_request() else super().get_cookie_secure(flask_app)
+
+    def get_cookie_partitioned(self, flask_app):
+        return True if _is_https_request() else super().get_cookie_partitioned(flask_app)
+
+
+app.session_interface = _IframeAwareSessionInterface()
 
 
 @app.before_request
@@ -116,7 +145,7 @@ def access_gate():
     """登录后放行（账号或演示口令任一）；未登录一律跳登录页（健康检查除外）。"""
     if session.get("auth"):
         return None
-    if request.path in ("/login", "/api/health"):
+    if request.path in ("/login", "/logout", "/api/health", "/favicon.ico"):
         return None
     return redirect("/login")
 
@@ -173,6 +202,35 @@ def login_submit():
     session["auth"] = True
     session["user"] = user
     return redirect("/")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return "", 204
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    """退出登录：清空当前会话并回登录页（JSON/POST 请求返回 ok JSON）。"""
+    session.clear()
+    if request.method == "POST" and (
+        request.is_json or "application/json" in (request.headers.get("Accept") or "")
+    ):
+        return jsonify({"ok": True})
+    return redirect("/login")
+
+
+@app.get("/api/me")
+def api_me():
+    """返回当前登录账号与角色，供顶部身份徽标展示。"""
+    user = session.get("user") or {}
+    role = user.get("role", "worker")
+    return jsonify({
+        "username": user.get("username", ""),
+        "display_name": user.get("display_name") or user.get("username", ""),
+        "role": role,
+        "role_label": "管理员" if role == "admin" else "工人",
+    })
 
 
 def current_role() -> str:

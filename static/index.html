@@ -21,6 +21,10 @@ header .status { margin-left: auto; font-size: 12px; color: var(--brand2); displ
 header .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--brand2); }
 header .reset-btn { margin-left: 14px; font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 header .reset-btn:hover { color: var(--brand2); border-color: var(--brand); }
+header .user-badge { margin-left: 10px; font-size: 12px; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 11px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+header .user-badge.admin { border-color: rgba(46,168,108,.55); color: var(--brand2); }
+header .logout-link { margin-left: 6px; font-size: 12px; color: var(--muted); text-decoration: none; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
+header .logout-link:hover { color: #f08c8c; border-color: var(--danger); }
 main#view-chat { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; min-height: 0; }
 /* 左侧对话区 */
 .chat { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; overflow-y: auto; }
@@ -266,6 +270,8 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
     <a href="/kgadmin">图谱管理</a>
   </nav>
   <div class="status">服务运行中</div>
+  <span class="user-badge" id="userBadge" title="当前登录账号"></span>
+  <a class="logout-link" href="/logout">退出</a>
   <button class="reset-btn" onclick="resetChat()">重置会话</button>
 </header>
 <main id="view-chat" class="view active">
@@ -959,16 +965,27 @@ function renderOrders(orders) {
     el.innerHTML = `<div class="empty">${deviceFilter === "全部" ? "暂无工单，对话报修后自动生成" : deviceFilter + " 暂无工单，对话报修后自动生成"}</div>`;
     return;
   }
-  el.innerHTML = list.map(o => `
+  el.innerHTML = list.map(o => {
+    const woNo = escapeHtml(o["工单号"] || "");
+    const dev = escapeHtml(o["设备"] || "未指定设备");
+    const created = escapeHtml(o["创建时间"] || "—");
+    const prio = escapeHtml(o["优先级"] || "中");
+    const status = escapeHtml(o["状态"] || "待处理");
+    const desc = escapeHtml(o["故障描述"] || "（无故障描述）");
+    const cause = escapeHtml(o["初步判断原因"] || "待排查确认");
+    const src = o["来源"] ? "｜" + escapeHtml(o["来源"]) : "";
+    const parts = o["所需备件"] && o["所需备件"].length ? "<br>所需备件：" + escapeHtml(o["所需备件"].join("、")) : "";
+    return `
     <div class="row-card">
-      <div class="head"><b>${o["工单号"]}</b>
+      <div class="head"><b>${woNo}</b>
         <span style="display:flex;align-items:center;gap:6px">
-          <span class="pill mid">${o["优先级"]}优先 · ${o["状态"]}</span>
-          <button class="del-btn" onclick="delWorkorder('${o["工单号"]}')">删除</button>
+          <span class="pill mid">${prio}优先 · ${status}</span>
+          <button class="del-btn" onclick="delWorkorder('${woNo}')">删除</button>
         </span>
       </div>
-      <div class="kv">设备：${o["设备"]}｜创建：${o["创建时间"]}${o["来源"] ? "｜" + o["来源"] : ""}<br>故障：${o["故障描述"]}<br>初判：${o["初步判断原因"]}${o["所需备件"] && o["所需备件"].length ? "<br>所需备件：" + o["所需备件"].join("、") : ""}</div>
-    </div>`).join("");
+      <div class="kv">设备：${dev}｜创建：${created}${src}<br>故障：${desc}<br>初判：${cause}${parts}</div>
+    </div>`;
+  }).join("");
 }
 
 function renderParts(parts) {
@@ -1135,6 +1152,16 @@ function delPending(rid) {
   }).catch(() => alert("请求失败，请检查服务"));
 }
 
+function loadMe() {
+  fetch("/api/me").then(r => r.ok ? r.json() : null).then(u => {
+    const b = $("userBadge");
+    if (!b || !u) return;
+    b.className = "user-badge" + (u.role === "admin" ? " admin" : "");
+    b.textContent = (u.role === "admin" ? "🛡 管理员 · " : "👷 工人 · ") + (u.display_name || u.username || "访客");
+  }).catch(() => {});
+}
+
+loadMe();
 loadVisionStatus();
 refreshPanel();
 loadFsm();   // 页面加载时恢复步骤状态机进度卡

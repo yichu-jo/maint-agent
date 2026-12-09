@@ -369,6 +369,62 @@ class SecurityHardeningTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 200, f"{path} failed without DEEPSEEK_API_KEY")
         self.assertEqual(len(webapp._AGENTS), 0)
 
+    def test_https_iframe_session_cookie_attributes(self):
+        r_http = self.client.post("/login", data={"username": "admin", "password": "admin123"})
+        self.assertEqual(r_http.status_code, 302)
+        cookies_http = [c for c in r_http.headers.getlist("Set-Cookie") if c.startswith("session=")]
+        self.assertEqual(len(cookies_http), 1)
+        self.assertIn("HttpOnly", cookies_http[0])
+        self.assertIn("SameSite=Lax", cookies_http[0])
+        self.assertNotIn("Secure", cookies_http[0])
+        self.assertNotIn("Partitioned", cookies_http[0])
+
+        c_https = webapp.app.test_client()
+        r_https = c_https.post(
+            "/login",
+            data={"username": "admin", "password": "admin123"},
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        self.assertEqual(r_https.status_code, 302)
+        cookies_https = [c for c in r_https.headers.getlist("Set-Cookie") if c.startswith("session=")]
+        self.assertEqual(len(cookies_https), 1)
+        self.assertIn("HttpOnly", cookies_https[0])
+        self.assertIn("SameSite=None", cookies_https[0])
+        self.assertIn("Secure", cookies_https[0])
+        self.assertIn("Partitioned", cookies_https[0])
+
+    def test_api_me_and_logout(self):
+        c = webapp.app.test_client()
+        r_login = c.post("/login", data={"username": "admin", "password": "admin123"})
+        self.assertEqual(r_login.status_code, 302)
+        me_admin = c.get("/api/me")
+        self.assertEqual(me_admin.status_code, 200)
+        d_admin = me_admin.get_json()
+        self.assertEqual(d_admin["username"], "admin")
+        self.assertEqual(d_admin["role"], "admin")
+        self.assertEqual(d_admin["role_label"], "管理员")
+
+        r_logout = c.get("/logout")
+        self.assertEqual(r_logout.status_code, 302)
+        self.assertEqual(r_logout.headers.get("Location"), "/login")
+        self.assertEqual(c.get("/api/me").status_code, 302)
+
+        r_worker = c.post("/login", data={"username": "worker", "password": "worker123"})
+        self.assertEqual(r_worker.status_code, 302)
+        d_worker = c.get("/api/me").get_json()
+        self.assertEqual(d_worker["role"], "worker")
+        self.assertEqual(d_worker["role_label"], "工人")
+
+        r_post_logout = c.post("/logout", headers={"Accept": "application/json"})
+        self.assertEqual(r_post_logout.status_code, 200)
+        self.assertEqual(r_post_logout.get_json(), {"ok": True})
+        self.assertEqual(c.get("/api/me").status_code, 302)
+
+    def test_favicon_no_404(self):
+        c = webapp.app.test_client()
+        r = c.get("/favicon.ico")
+        self.assertEqual(r.status_code, 204)
+
 
 class FrontendScriptSyntaxTests(unittest.TestCase):
     def test_index_sse_patterns_and_inline_js_syntax(self):
