@@ -175,6 +175,25 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
 .kg-node.learned text { fill: #f0d878; }
 .learn-info { font-size: 12px; color: #e5c34a; background: rgba(229,195,74,.08); border: 1px dashed rgba(229,195,74,.45); border-radius: 8px; padding: 8px 10px; line-height: 1.7; }
 .kg-edge { stroke: #37465a; stroke-width: 1.1; }
+.kg-graph svg.panning { cursor: grabbing; }
+/* 图谱工具栏：搜索定位 / 设备筛选 / 缩放控制 */
+.kg-toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; position: relative; z-index: 3; }
+.kg-toolbar input { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; outline: none; width: 190px; font-family: inherit; }
+.kg-toolbar input:focus { border-color: var(--brand); }
+.kg-toolbar .dev-label { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.kg-toolbar .dev-pill { font-size: 12px; padding: 4px 13px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; font-family: inherit; }
+.kg-toolbar .dev-pill:hover { color: var(--brand2); border-color: var(--brand2); }
+.kg-toolbar .dev-pill.active { background: var(--brand2); border-color: var(--brand2); color: #08101d; font-weight: 600; }
+.kg-zoomctl { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; }
+/* 搜索命中 / 定位闪烁 */
+.kg-node.hit rect { stroke: #e5c34a; stroke-width: 2.4; }
+.kg-node.flash rect { animation: kgflash .9s ease 3; }
+@keyframes kgflash { 0%, 100% { stroke: #e5c34a; } 50% { stroke: #ffffff; stroke-width: 3; } }
+/* 故障折叠开关（节点右侧小圆钮） */
+.kg-fold { cursor: pointer; }
+.kg-fold circle { fill: var(--panel); stroke: var(--border); }
+.kg-fold:hover circle { stroke: var(--brand2); }
+.kg-fold text { font-size: 9px; fill: var(--muted); pointer-events: none; font-weight: 700; }
 .kg-side { display: flex; flex-direction: column; min-height: 0; }
 .mini-tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0; }
 .mini-tabs button { flex: 1; padding: 9px 0; background: none; border: none; color: var(--muted); font-size: 12.5px; cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
@@ -226,14 +245,24 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
   </div>
   <div class="kg-cols">
     <div class="panelbox kg-graph">
+      <div class="kg-toolbar">
+        <input id="kg-search" placeholder="搜索节点（故障/诱因/备件），回车定位">
+        <button class="mini-btn" onclick="kgSearchJump()">定位</button>
+        <span id="kg-devpills" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"></span>
+        <span class="kg-zoomctl">
+          <button class="mini-btn" onclick="kgZoomStep(0.8)" title="放大">＋</button>
+          <button class="mini-btn" onclick="kgZoomStep(1.25)" title="缩小">－</button>
+          <button class="mini-btn" onclick="kgResetView()">复位</button>
+        </span>
+      </div>
       <div class="kg-legend">
         <span><i style="background:#5a7ba6"></i>设备</span>
         <span><i style="background:#b3584f"></i>故障</span>
         <span><i style="background:#a3814a"></i>原因 / 方案</span>
         <span><i style="background:var(--brand)"></i>备件</span>
-        <span style="color:var(--muted)">拖拽移动 · 点击编辑</span>
+        <span style="color:var(--muted)">滚轮缩放 · 空白处拖拽平移 · 节点点击编辑 · ▸折叠诱因</span>
       </div>
-      <svg id="kg-svg" viewBox="0 0 980 1180" preserveAspectRatio="xMidYMin meet"></svg>
+      <svg id="kg-svg" preserveAspectRatio="xMidYMin meet"></svg>
     </div>
     <div class="panelbox kg-side">
       <div class="mini-tabs">
@@ -260,6 +289,11 @@ function esc(s) { return escapeHtml(String(s == null ? "" : s)); }
 let kgData = null, kgVersions = [], kgDocs = [];
 let kgPos = {};   // id -> {x,y,w,h}
 let kgDrag = null;
+let kgFold = new Set();   // 已折叠的故障 id（图谱自动刷新后仍保留折叠状态）
+let kgFilter = "";       // 设备筛选（"" = 全部设备）
+let kgVB = null;         // 当前 viewBox（缩放/平移状态）
+const kgRow = 42;        // 列内行距：节点高 30 + 间隙 12
+let kgCanvas = { w: 980, h: 1180 };  // 当前画布逻辑尺寸（随节点数动态扩展）
 const kgSvg = () => $("kg-svg");
 
 async function loadKg() {
@@ -321,42 +355,44 @@ function switchKgTab(btn, name) {
   $("kgtab-" + name).classList.add("active");
 }
 
-// ---------- 图谱可视化（SVG 拖拽） ----------
+// ---------- 图谱可视化（SVG 拖拽 + 缩放平移 + 筛选折叠） ----------
 function buildGraph() {
-  kgPos = {};
   const nodes = [], edges = [];
-  const devices = (kgData.meta.devices || []).slice();
-  const faults = Object.entries(kgData.faults).sort((a, b) => a[1].device.localeCompare(b[1].device));
+  const devices = (kgData.meta.devices || []).filter(d => !kgFilter || d === kgFilter);
+  const faults = Object.entries(kgData.faults)
+    .filter(([, f]) => !kgFilter || f.device === kgFilter)
+    .sort((a, b) => a[1].device.localeCompare(b[1].device));
 
-  const deviceH = Math.max(devices.length, 1) * 44;
-  const causeIds = faults.flatMap(([, f]) => f.causes);
-  const partIds = [...new Set(causeIds.flatMap(cid => (kgData.causes[cid] || {}).parts || []))];
-  const deviceCnt = devices.length, faultCnt = faults.length;
-  const causeCnt = Math.max(causeIds.length, 1), partCnt = Math.max(partIds.length, 1);
-  const off = (cnt, i) => (1180 - 44) * (cnt ? i / (cnt - 1 || 1) : 0) + 20;
+  // 可见诱因 = 未折叠故障的诱因；可见备件 = 可见诱因引用的备件
+  const causeIds = faults.flatMap(([fid, f]) => kgFold.has(fid) ? [] : f.causes);
+  const partIds = [...new Set(causeIds.flatMap(cid => (kgData.causes[cid] || {}).parts || []))].filter(pid => kgData.parts[pid]);
+
+  // 动态画布高度：按最密一列的节点数扩展，节点永不重叠
+  const colCnt = Math.max(devices.length, faults.length, causeIds.length, partIds.length, 1);
+  kgCanvas = { w: 980, h: Math.max(560, colCnt * kgRow + 40) };
+  const off = i => i * kgRow + 20;
 
   devices.forEach((dv, i) => {
-    const n = { id: "D:" + dv, type: "device", label: dv, x: 24, y: off(deviceCnt, i), w: 92, h: 32 };
-    nodes.push(n);
+    nodes.push({ id: "D:" + dv, type: "device", label: dv, x: 24, y: off(i), w: 92, h: 32 });
   });
   faults.forEach(([fid, f], i) => {
-    nodes.push({ id: fid, type: "fault", label: f.name, x: 168, y: off(faultCnt, i), w: 128, h: 34, fault: f });
+    nodes.push({ id: fid, type: "fault", label: f.name, x: 168, y: off(i), w: 128, h: 34, fault: f, folded: kgFold.has(fid), causeN: f.causes.length });
     edges.push(["D:" + f.device, fid]);
   });
   let ci = 0;
   faults.forEach(([fid, f]) => {
+    if (kgFold.has(fid)) return;
     f.causes.forEach(cid => {
       const c = kgData.causes[cid];
       if (!c) return;
-      nodes.push({ id: cid, type: "cause", label: (c.learned ? "📈 " : "") + c.name, x: 392, y: off(causeCnt, ci), w: 168, h: 30, cause: c, learned: c.learned });
+      nodes.push({ id: cid, type: "cause", label: (c.learned ? "📈 " : "") + c.name, x: 392, y: off(ci), w: 168, h: 30, cause: c, learned: c.learned });
       edges.push([fid, cid]);
       ci++;
     });
   });
   partIds.forEach((pid, i) => {
     const p = kgData.parts[pid];
-    if (!p) return;
-    nodes.push({ id: pid, type: "part", label: p.name, x: 660, y: off(partCnt, i), w: 140, h: 30, part: p });
+    nodes.push({ id: pid, type: "part", label: p.name, x: 660, y: off(i), w: 140, h: 30, part: p });
   });
   causeIds.forEach(cid => {
     const c = kgData.causes[cid];
@@ -386,9 +422,24 @@ function buildGraph() {
     const text = document.createElementNS(NS, "text");
     text.setAttribute("x", n.w / 2); text.setAttribute("y", n.h / 2 + 4);
     text.setAttribute("text-anchor", "middle");
-    const maxChars = Math.floor((n.w - 12) / 12);
+    // 故障节点右侧要放折叠开关，标签可用宽度更小
+    const maxChars = Math.floor((n.w - (n.type === "fault" ? 30 : 12)) / 12);
     text.textContent = n.label.length > maxChars ? n.label.slice(0, maxChars - 1) + "…" : n.label;
     g.appendChild(rect); g.appendChild(text);
+    // 故障节点专属：折叠开关（−折叠 / +N 展开 N 条诱因）
+    if (n.type === "fault") {
+      const fold = document.createElementNS(NS, "g");
+      fold.setAttribute("class", "kg-fold");
+      const fc = document.createElementNS(NS, "circle");
+      fc.setAttribute("cx", n.w - 13); fc.setAttribute("cy", n.h / 2); fc.setAttribute("r", 9);
+      const ft = document.createElementNS(NS, "text");
+      ft.setAttribute("x", n.w - 13); ft.setAttribute("y", n.h / 2 + 3);
+      ft.setAttribute("text-anchor", "middle");
+      ft.textContent = n.folded ? "+" + n.causeN : "−";
+      fold.appendChild(fc); fold.appendChild(ft);
+      fold.addEventListener("click", ev => { ev.stopPropagation(); toggleFold(n.id); });
+      g.appendChild(fold);
+    }
     g.style.transform = `translate(${n.x}px,${n.y}px)`;
     g.addEventListener("mousedown", ev => startDrag(ev, n));
     g.addEventListener("click", () => { if (!kgDrag) editNode(n.type, n.id); });
@@ -396,6 +447,91 @@ function buildGraph() {
   });
   svg.appendChild(gNode);
   redrawEdges();
+  // 自动刷新/筛选后保留当前缩放视角；首次进入看全图
+  if (kgVB) {
+    const nw = Math.min(kgVB.w, kgCanvas.w), nh = Math.min(kgVB.h, kgCanvas.h);
+    setViewBox(Math.min(kgVB.x, Math.max(0, kgCanvas.w - nw)), Math.min(kgVB.y, Math.max(0, kgCanvas.h - nh)), nw, nh);
+  } else kgResetView();
+  kgApplySearch();
+  renderDevPills();
+}
+
+// ---------- 视角控制：viewBox 缩放 / 平移 / 复位 ----------
+function setViewBox(x, y, w, h) {
+  kgVB = { x, y, w, h };
+  kgSvg().setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+}
+function kgResetView() { setViewBox(0, 0, kgCanvas.w, kgCanvas.h); }
+function kgZoomStep(f) {
+  if (!kgVB) kgResetView();
+  const { x, y, w, h } = kgVB;
+  const nw = Math.min(Math.max(w * f, 150), kgCanvas.w * 1.5), nh = h * (nw / w);
+  setViewBox(x + w / 2 - nw / 2, y + h / 2 - nh / 2, nw, nh);
+}
+function initKgView() {
+  const svg = kgSvg();
+  // 滚轮缩放（以鼠标位置为中心）
+  svg.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    if (!kgVB) kgResetView();
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    const f = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const { x, y, w, h } = kgVB;
+    const nw = Math.min(Math.max(w * f, 150), kgCanvas.w * 1.5), nh = h * (nw / w);
+    setViewBox(p.x - (p.x - x) * (nw / w), p.y - (p.y - y) * (nh / h), nw, nh);
+  }, { passive: false });
+  // 空白处按住拖拽 = 平移画布（节点拖拽由节点自身的 handler 处理）
+  svg.addEventListener("mousedown", ev => {
+    if (ev.target.closest(".kg-node")) return;
+    if (!kgVB) kgResetView();
+    const pan = { cx: ev.clientX, cy: ev.clientY, vb: { ...kgVB }, scale: kgVB.w / svg.getBoundingClientRect().width };
+    svg.classList.add("panning");
+    const move = e => setViewBox(pan.vb.x - (e.clientX - pan.cx) * pan.scale, pan.vb.y - (e.clientY - pan.cy) * pan.scale, pan.vb.w, pan.vb.h);
+    const up = () => { svg.classList.remove("panning"); document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+}
+
+// ---------- 故障折叠 ----------
+function toggleFold(fid) {
+  kgFold.has(fid) ? kgFold.delete(fid) : kgFold.add(fid);
+  buildGraph();
+}
+
+// ---------- 设备筛选 ----------
+function renderDevPills() {
+  const el = $("kg-devpills");
+  if (!el) return;
+  const devs = kgData.meta.devices || [];
+  el.innerHTML = `<span class="dev-label">设备</span>` +
+    [`<button class="dev-pill${!kgFilter ? " active" : ""}" onclick="setFilter('')">全部</button>`]
+    .concat(devs.map(d => `<button class="dev-pill${kgFilter === d ? " active" : ""}" onclick="setFilter('${esc(d)}')">${esc(d)}</button>`))
+    .join("");
+}
+function setFilter(d) { kgFilter = d; buildGraph(); }
+
+// ---------- 搜索定位 ----------
+function kgApplySearch() {
+  const q = ($("kg-search").value || "").trim().toLowerCase();
+  kgSvg().querySelectorAll(".kg-node").forEach(g => g.classList.remove("hit"));
+  if (!q) return;
+  kgSvg().querySelectorAll(".kg-node").forEach(g => {
+    const n = kgPos[g.dataset.id];
+    if (n && (n.label || "").toLowerCase().includes(q)) g.classList.add("hit");
+  });
+}
+function kgSearchJump() {
+  const q = ($("kg-search").value || "").trim().toLowerCase();
+  if (!q) return;
+  const hit = Object.values(kgPos).find(n => (n.label || "").toLowerCase().includes(q));
+  if (!hit) { alert("没有匹配的节点"); return; }
+  const svg = kgSvg();
+  const vw = Math.min(700, kgCanvas.w), vh = vw * (svg.clientHeight / Math.max(svg.clientWidth, 1));
+  setViewBox(hit.x + hit.w / 2 - vw / 2, hit.y + hit.h / 2 - vh / 2, vw, vh);
+  const g = svg.querySelector(`.kg-node[data-id="${CSS.escape(hit.id)}"]`);
+  if (g) { g.classList.add("flash"); setTimeout(() => g.classList.remove("flash"), 2800); }
 }
 
 function redrawEdges() {
@@ -635,7 +771,10 @@ function renderVersions() {
       : '<div class="empty">暂无变更记录（保存任意节点后生成）</div>'}` : "";
 }
 
-
+// 搜索框：输入即时高亮命中节点，回车定位到第一个命中
+$("kg-search").addEventListener("input", kgApplySearch);
+$("kg-search").addEventListener("keydown", ev => { if (ev.key === "Enter") kgSearchJump(); });
+initKgView();
 loadKg();
 </script>
 </body>
