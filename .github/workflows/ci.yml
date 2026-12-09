@@ -31,6 +31,9 @@ jobs:
       - name: RAG 80 题消融实验基线
         run: |
           python benchmark_rag_ablation.py --no-save
+      - name: Agent 轨迹与安全红队基线
+        run: |
+          python eval_agent.py --mode mock --no-save
       - name: 近似码校验基线
         run: |
           python benchmark_code_check.py
