@@ -1,0 +1,197 @@
+# -*- coding: utf-8 -*-
+"""SQLite 存储层：工单 / 维修台账 / 备件 / 对话备件关联 四类业务数据。
+
+企业化改造第二模块（替代逐条 JSON 文件读写）：
+- 单库 data/maint.db，WAL 模式 + busy_timeout，写操作串行加锁（并发安全）
+- 首次启动自动把旧 JSON 数据一次性迁入（meta 表记录迁移版本，幂等）
+- 业务记录整条 JSON 存储 + 关键列建索引：事务安全与字段灵活兼得
+- 对外接口与旧 JSON 读写函数签名兼容，tools / webapp 无感切换
+"""
+import json
+import sqlite3
+import threading
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent / "data"
+DB_FILE = DATA_DIR / "maint.db"
+
+WORKORDER_DIR = DATA_DIR / "workorders"
+REPAIR_LOG_JSON = DATA_DIR / "repair_log.json"
+PARTS_JSON = DATA_DIR / "parts_inventory.json"
+CONV_PARTS_JSON = DATA_DIR / "conversation_parts.json"
+
+_lock = threading.Lock()
+_conn: sqlite3.Connection | None = None
+
+
+def _connect() -> sqlite3.Connection:
+    global _conn
+    if _conn is None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _conn = sqlite3.connect(DB_FILE, check_same_thread=False)
+        _conn.execute("PRAGMA journal_mode=WAL")
+        _conn.execute("PRAGMA busy_timeout=5000")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS workorders (
+            wo_no TEXT PRIMARY KEY, created_at TEXT, priority TEXT, data TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS repair_records (
+            rid TEXT PRIMARY KEY, rdate TEXT, device TEXT, data TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS parts (
+            pid TEXT PRIMARY KEY, data TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS conv_parts (
+            cid TEXT PRIMARY KEY, ctime TEXT, data TEXT NOT NULL)""")
+        _conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        _conn.commit()
+        _migrate_legacy()
+    return _conn
+
+
+def _migrate_once(key: str, do_import) -> None:
+    """meta 表标记的单次迁移（幂等）：标记不存在则执行导入。"""
+    conn = _conn
+    if conn.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone():
+        return
+    do_import()
+    conn.execute("INSERT INTO meta(key, value) VALUES(?, ?)", (key, "done"))
+    conn.commit()
+
+
+def _migrate_legacy():
+    """旧 JSON 数据一次性迁入（原文件保留为冷备份，此后只读写 SQLite）。"""
+    def import_workorders():
+        if WORKORDER_DIR.is_dir():
+            for path in WORKORDER_DIR.glob("WO-*.json"):
+                try:
+                    o = json.loads(path.read_text(encoding="utf-8"))
+                    _insert_workorder(o)
+                except Exception:  # noqa: BLE001 - 单条坏文件不阻塞整体迁移
+                    continue
+
+    def import_repairs():
+        if REPAIR_LOG_JSON.exists():
+            try:
+                recs = json.loads(REPAIR_LOG_JSON.read_text(encoding="utf-8"))["records"]
+                for r in recs:
+                    _conn.execute(
+                        "INSERT OR IGNORE INTO repair_records(rid, rdate, device, data) VALUES(?,?,?,?)",
+                        (r.get("id"), r.get("date", ""), r.get("device", ""),
+                         json.dumps(r, ensure_ascii=False)))
+                _conn.commit()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def import_parts():
+        if PARTS_JSON.exists():
+            try:
+                for p in json.loads(PARTS_JSON.read_text(encoding="utf-8"))["parts"]:
+                    _conn.execute("INSERT OR IGNORE INTO parts(pid, data) VALUES(?,?)",
+                                  (p.get("id"), json.dumps(p, ensure_ascii=False)))
+                _conn.commit()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def import_conv_parts():
+        if CONV_PARTS_JSON.exists():
+            try:
+                recs = json.loads(CONV_PARTS_JSON.read_text(encoding="utf-8"))["records"]
+                for r in recs:
+                    _conn.execute(
+                        "INSERT OR IGNORE INTO conv_parts(cid, ctime, data) VALUES(?,?,?)",
+                        (r.get("id"), r.get("time", ""), json.dumps(r, ensure_ascii=False)))
+                _conn.commit()
+            except Exception:  # noqa: BLE001
+                pass
+
+    _migrate_once("legacy_workorders", import_workorders)
+    _migrate_once("legacy_repairs", import_repairs)
+    _migrate_once("legacy_parts", import_parts)
+    _migrate_once("legacy_conv_parts", import_conv_parts)
+
+
+# ---------- 工单 ----------
+
+def _insert_workorder(order: dict):
+    _conn.execute(
+        "INSERT OR REPLACE INTO workorders(wo_no, created_at, priority, data) VALUES(?,?,?,?)",
+        (order.get("工单号"), (order.get("创建时间") or "")[:16],
+         order.get("优先级", ""), json.dumps(order, ensure_ascii=False)))
+
+
+def add_workorder(order: dict) -> None:
+    with _lock:
+        _insert_workorder(order)
+        _conn.commit()
+
+
+def list_workorders() -> list[dict]:
+    """按工单号倒序（即最新在前，与旧文件名倒序一致）。"""
+    with _lock:
+        rows = _connect().execute(
+            "SELECT data FROM workorders ORDER BY wo_no DESC").fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+def delete_workorder(wo_no: str) -> bool:
+    with _lock:
+        cur = _connect().execute("DELETE FROM workorders WHERE wo_no = ?", (wo_no,))
+        _conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------- 维修台账 ----------
+
+def add_repair(record: dict) -> None:
+    with _lock:
+        _connect().execute(
+            "INSERT OR REPLACE INTO repair_records(rid, rdate, device, data) VALUES(?,?,?,?)",
+            (record.get("id"), record.get("date", ""), record.get("device", ""),
+             json.dumps(record, ensure_ascii=False)))
+        _conn.commit()
+
+
+def list_repairs() -> list[dict]:
+    """按记录号升序（时间正序）。"""
+    with _lock:
+        rows = _connect().execute(
+            "SELECT data FROM repair_records ORDER BY rid ASC").fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+# ---------- 备件库存 ----------
+
+def list_parts() -> list[dict]:
+    with _lock:
+        rows = _connect().execute("SELECT data FROM parts").fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+# ---------- 对话关联备件 ----------
+
+def add_conv_part(record: dict) -> None:
+    with _lock:
+        _connect().execute(
+            "INSERT OR REPLACE INTO conv_parts(cid, ctime, data) VALUES(?,?,?)",
+            (record.get("id"), record.get("time", ""), json.dumps(record, ensure_ascii=False)))
+        _conn.commit()
+
+
+def list_conv_parts() -> list[dict]:
+    with _lock:
+        rows = _connect().execute("SELECT data FROM conv_parts ORDER BY cid ASC").fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+def delete_conv_part(pid: str) -> bool:
+    with _lock:
+        cur = _connect().execute("DELETE FROM conv_parts WHERE cid = ?", (pid,))
+        _conn.commit()
+    return cur.rowcount > 0
+
+
+def reset_for_test():
+    """测试用：清库（含 meta，回到未迁移状态）。"""
+    global _conn
+    with _lock:
+        _connect()   # 先建表（可能触发迁移），再清空
+        for t in ("workorders", "repair_records", "parts", "conv_parts", "meta"):
+            _conn.execute(f"DELETE FROM {t}")
+        _conn.commit()

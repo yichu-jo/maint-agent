@@ -3,36 +3,65 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Maint-Agent · 访问验证</title>
+<title>Maint-Agent · 登录</title>
 <style>
   :root { --navy:#0b1f3a; --steel:#2c4a6e; --amber:#e8a33d; --bg:#f2f5f9; }
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family:"Microsoft YaHei","PingFang SC",sans-serif; background:var(--navy);
          min-height:100vh; display:flex; align-items:center; justify-content:center; }
-  .card { background:#fff; border-radius:12px; padding:44px 40px; width:380px;
+  .card { background:#fff; border-radius:12px; padding:36px 40px 30px; width:380px;
           box-shadow:0 20px 60px rgba(0,0,0,.35); }
-  .logo { font-size:26px; font-weight:700; color:var(--navy); letter-spacing:1px; }
+  .logo { font-size:24px; font-weight:700; color:var(--navy); letter-spacing:1px; }
   .logo .amber { color:var(--amber); }
-  .sub { color:#5a6b80; font-size:13px; margin:10px 0 30px; line-height:1.7; }
-  label { display:block; font-size:13px; color:#33455c; margin-bottom:8px; font-weight:600; }
-  input { width:100%; padding:12px 14px; border:1.5px solid #c6d2e0; border-radius:8px;
-          font-size:15px; outline:none; transition:border .2s; }
+  .sub { color:#5a6b80; font-size:12.5px; margin:8px 0 22px; line-height:1.7; }
+  label { display:block; font-size:13px; color:#33455c; margin-bottom:6px; font-weight:600; }
+  .field { margin-bottom:14px; }
+  input { width:100%; padding:11px 14px; border:1.5px solid #c6d2e0; border-radius:8px;
+          font-size:14.5px; outline:none; transition:border .2s; }
   input:focus { border-color:var(--steel); }
-  button { width:100%; margin-top:20px; padding:13px; border:none; border-radius:8px;
-           background:var(--navy); color:#fff; font-size:15px; font-weight:600;
+  button { width:100%; margin-top:6px; padding:12px; border:none; border-radius:8px;
+           background:var(--navy); color:#fff; font-size:14.5px; font-weight:600;
            cursor:pointer; transition:background .2s; }
   button:hover { background:var(--steel); }
-  .tip { margin-top:18px; font-size:12px; color:#8a99ab; text-align:center; line-height:1.6; }
+  .error { display:none; background:#fdeeee; color:#c0392b; border:1px solid #f2c4c4;
+           border-radius:8px; padding:9px 12px; font-size:12.5px; margin-bottom:14px; }
+  .divider { display:flex; align-items:center; color:#9aa7b5; font-size:12px; margin:20px 0 16px; }
+  .divider::before, .divider::after { content:""; flex:1; height:1px; background:#dfe6ee; }
+  .demo label { margin-bottom:6px; }
+  .demo input { padding:10px 14px; }
+  .demo button { background:#fff; color:var(--steel); border:1.5px solid var(--steel); }
+  .demo button:hover { background:var(--bg); }
+  .tip { margin-top:16px; font-size:11.5px; color:#8a99ab; text-align:center; line-height:1.6; }
 </style>
 </head>
 <body>
-  <form class="card" method="get" action="/login" autocomplete="off">
+  <div class="card">
     <div class="logo">Maint<span class="amber">-Agent</span></div>
-    <p class="sub">面向中小机加工场景的设备维保智能体<br>本演示仅供大赛评审使用，请输入访问口令进入</p>
-    <label for="pw">访问口令</label>
-    <input id="pw" name="pw" type="password" placeholder="请输入评审账号提供的口令" required>
-    <button type="submit">进入演示</button>
-    <p class="tip">口令随作品提交表单一并提供<br>如口令失效请联系参赛团队</p>
-  </form>
+    <p class="sub">面向中小机加工场景的设备维保智能体</p>
+    <div class="error" id="err">账号或密码不正确，请重试</div>
+    <form method="post" action="/login" autocomplete="off">
+      <div class="field">
+        <label for="username">账号</label>
+        <input id="username" name="username" placeholder="工人或管理员账号" required>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" placeholder="账号密码" required>
+      </div>
+      <button type="submit">登录</button>
+    </form>
+    <div class="divider">或使用演示口令</div>
+    <form class="demo" method="get" action="/login" autocomplete="off">
+      <label for="pw">演示口令</label>
+      <input id="pw" name="pw" type="password" placeholder="评审账号提供的口令" required>
+      <button type="submit">进入演示</button>
+    </form>
+    <p class="tip">默认账号：admin / admin123（管理员）、worker / worker123（工人）<br>
+       演示口令随作品提交表单一并提供</p>
+  </div>
+  <script>
+    if (new URLSearchParams(location.search).get("err"))
+      document.getElementById("err").style.display = "block";
+  </script>
 </body>
 </html>

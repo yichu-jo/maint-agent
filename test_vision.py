@@ -12,6 +12,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).parent))
 import vision
 import webapp
+import store
 
 
 class FakeCompletions:
@@ -238,8 +239,8 @@ class VisionTests(unittest.TestCase):
         self.assertIn("不得推断", request["messages"][0]["content"][1]["text"])
 
     def test_endpoint_has_no_chat_or_business_writes(self):
-        before_orders = {p.name: p.read_bytes() for p in webapp.WORKORDER_DIR.glob("WO-*.json")}
-        before_parts = webapp.CONV_PARTS_LOG.read_bytes() if webapp.CONV_PARTS_LOG.exists() else None
+        before_orders = store.list_workorders()
+        before_parts = store.list_conv_parts()
         pending = webapp.DATA_DIR / "pending_kg_review.jsonl"
         before_pending = pending.read_bytes() if pending.exists() else None
         with patch.object(webapp, "get_agent", side_effect=AssertionError("vision must not create an agent")):
@@ -251,8 +252,8 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(result["alarm_codes"][0]["code"], "X03")
         self.assertTrue(result["needs_user_confirm"])
         self.assertNotIn("root_cause", result)
-        self.assertEqual(before_orders, {p.name: p.read_bytes() for p in webapp.WORKORDER_DIR.glob("WO-*.json")})
-        self.assertEqual(before_parts, webapp.CONV_PARTS_LOG.read_bytes() if webapp.CONV_PARTS_LOG.exists() else None)
+        self.assertEqual(before_orders, store.list_workorders())
+        self.assertEqual(before_parts, store.list_conv_parts())
         self.assertEqual(before_pending, pending.read_bytes() if pending.exists() else None)
 
     def test_endpoint_rejects_missing_and_fake_files(self):

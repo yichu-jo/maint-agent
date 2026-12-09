@@ -8,12 +8,13 @@
 import json
 import re
 from datetime import date, datetime
-from pathlib import Path
 
-DATA_DIR = Path(__file__).parent.parent / "data"
-WORKORDER_DIR = DATA_DIR / "workorders"
-REPAIR_LOG = DATA_DIR / "repair_log.json"
-PARTS_INVENTORY = DATA_DIR / "parts_inventory.json"
+import store   # SQLite 存储层（工单/台账/备件；企业化改造）
+
+DATA_DIR = store.DATA_DIR
+WORKORDER_DIR = store.WORKORDER_DIR      # 旧目录只读保留（迁移源/冷备份）
+REPAIR_LOG = store.REPAIR_LOG_JSON
+PARTS_INVENTORY = store.PARTS_JSON
 PENDING_REVIEW = DATA_DIR / "pending_kg_review.jsonl"   # 待人工审核入图谱的案例
 
 
@@ -21,11 +22,10 @@ PENDING_REVIEW = DATA_DIR / "pending_kg_review.jsonl"   # 待人工审核入图�
 
 def create_workorder(device: str, fault_desc: str, suspected_cause: str,
                      priority: str = "中", parts_needed: list[str] | None = None) -> str:
-    """生成标准化维保工单，写入 workorders 目录。"""
-    WORKORDER_DIR.mkdir(parents=True, exist_ok=True)
+    """生成标准化维保工单，写入 SQLite 工单表。"""
     today = date.today().strftime("%Y%m%d")
-    existing = list(WORKORDER_DIR.glob(f"WO-{today}-*.json"))
-    wo_no = f"WO-{today}-{len(existing) + 1:03d}"
+    existing = sum(1 for o in store.list_workorders() if o.get("工单号", "").startswith(f"WO-{today}-"))
+    wo_no = f"WO-{today}-{existing + 1:03d}"
     order = {
         "工单号": wo_no,
         "创建时间": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -36,23 +36,19 @@ def create_workorder(device: str, fault_desc: str, suspected_cause: str,
         "所需备件": parts_needed or [],
         "状态": "待处理",
     }
-    path = WORKORDER_DIR / f"{wo_no}.json"
-    path.write_text(json.dumps(order, ensure_ascii=False, indent=2), encoding="utf-8")
-    return f"工单已生成：{wo_no}（优先级 {priority}），已保存到 {path.name}"
+    store.add_workorder(order)
+    return f"工单已生成：{wo_no}（优先级 {priority}），已入库"
 
 
 # ---------- 2. 备件查询 ----------
 
 def query_parts(keyword: str) -> str:
     """按名称/型号关键词查询备件库存。"""
-    inventory = json.loads(PARTS_INVENTORY.read_text(encoding="utf-8"))
-    hits = [
-        p for p in inventory["parts"]
-        if keyword in p["name"] or keyword in p["model"] or keyword in p["id"]
-    ]
+    parts = store.list_parts()
+    hits = [p for p in parts if keyword in p["name"] or keyword in p["model"] or keyword in p["id"]]
     if not hits:
         # 宽松一点：任一字符命中也算
-        hits = [p for p in inventory["parts"] if any(ch in p["name"] + p["model"] for ch in keyword)]
+        hits = [p for p in parts if any(ch in p["name"] + p["model"] for ch in keyword)]
     if not hits:
         return f"备件库中未找到与「{keyword}」相关的备件。"
     lines = []
@@ -67,16 +63,14 @@ def query_parts(keyword: str) -> str:
 def log_repair(device: str, fault_desc: str, root_cause: str,
                action_taken: str, downtime_minutes: int) -> str:
     """维修确认后入库：写台账 + 加入图谱待审核队列（知识自回流）。"""
-    log = json.loads(REPAIR_LOG.read_text(encoding="utf-8"))
     today = date.today().strftime("%Y-%m-%d")
-    seq = len(log["records"]) + 1
+    seq = len(store.list_repairs()) + 1
     rid = f"R-{today.replace('-', '')}-{seq:03d}"
-    log["records"].append({
+    store.add_repair({
         "id": rid, "date": today, "device": device, "fault": fault_desc,
         "root_cause": root_cause, "action": action_taken,
         "downtime_minutes": downtime_minutes,
     })
-    REPAIR_LOG.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
 
     with open(PENDING_REVIEW, "a", encoding="utf-8") as f:
         f.write(json.dumps({
@@ -91,9 +85,8 @@ def log_repair(device: str, fault_desc: str, root_cause: str,
 
 def monthly_stats(month: str = "") -> str:
     """统计指定月份（默认当月）的维修记录：最高发故障、停机总时长。"""
-    log = json.loads(REPAIR_LOG.read_text(encoding="utf-8"))
     month = month or date.today().strftime("%Y-%m")
-    records = [r for r in log["records"] if r["date"].startswith(month)]
+    records = [r for r in store.list_repairs() if r["date"].startswith(month)]
     if not records:
         return f"{month}暂无维修记录。"
     fault_count: dict[str, int] = {}
@@ -120,10 +113,10 @@ def _fault_key(fault: str) -> str:
 
 def predict_maintenance(due_days: int = 30) -> str:
     """基于维修台账做周期预测：同类故障距上次维修超过 due_days 天即列入点检。"""
-    log = json.loads(REPAIR_LOG.read_text(encoding="utf-8"))
+    records = store.list_repairs()
     today = date.today()
     latest: dict[tuple[str, str], dict] = {}
-    for r in log["records"]:
+    for r in records:
         key = (r["device"], _fault_key(r["fault"]))
         d = date.fromisoformat(r["date"])
         if key not in latest or d > latest[key]["date"]:
