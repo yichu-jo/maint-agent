@@ -159,7 +159,8 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
 .kg-cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: stretch; }
 .kg-graph { position: relative; padding: 0; overflow: hidden; }
 .kg-graph svg { width: 100%; height: 620px; display: block; cursor: grab; }
-.kg-legend { position: absolute; top: 12px; left: 14px; z-index: 2; display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); background: rgba(15,20,25,.75); padding: 5px 10px; border-radius: 8px; }
+/* 图例：随工具栏常规排列（原先绝对定位会与工具栏文字叠印） */
+.kg-legend { display: flex; gap: 10px; align-items: center; font-size: 11.5px; color: var(--muted); background: rgba(15,20,25,.75); padding: 5px 12px; border-radius: 8px; flex-wrap: wrap; flex-shrink: 0; }
 .kg-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; }
 .kg-node { cursor: pointer; }
 .kg-node rect { fill: var(--panel2); stroke: var(--border); stroke-width: 1.2; rx: 8; }
@@ -249,18 +250,18 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
         <input id="kg-search" placeholder="搜索节点（故障/诱因/备件），回车定位">
         <button class="mini-btn" onclick="kgSearchJump()">定位</button>
         <span id="kg-devpills" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"></span>
+        <div class="kg-legend">
+          <span><i style="background:#5a7ba6"></i>设备</span>
+          <span><i style="background:#b3584f"></i>故障</span>
+          <span><i style="background:#a3814a"></i>原因 / 方案</span>
+          <span><i style="background:var(--brand)"></i>备件</span>
+          <span>滚轮缩放 · 拖拽平移 · 点击编辑</span>
+        </div>
         <span class="kg-zoomctl">
           <button class="mini-btn" onclick="kgZoomStep(0.8)" title="放大">＋</button>
           <button class="mini-btn" onclick="kgZoomStep(1.25)" title="缩小">－</button>
           <button class="mini-btn" onclick="kgResetView()">复位</button>
         </span>
-      </div>
-      <div class="kg-legend">
-        <span><i style="background:#5a7ba6"></i>设备</span>
-        <span><i style="background:#b3584f"></i>故障</span>
-        <span><i style="background:#a3814a"></i>原因 / 方案</span>
-        <span><i style="background:var(--brand)"></i>备件</span>
-        <span style="color:var(--muted)">滚轮缩放 · 空白处拖拽平移 · 节点点击编辑 · ▸折叠诱因</span>
       </div>
       <svg id="kg-svg" preserveAspectRatio="xMidYMin meet"></svg>
     </div>
@@ -461,7 +462,14 @@ function setViewBox(x, y, w, h) {
   kgVB = { x, y, w, h };
   kgSvg().setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
 }
-function kgResetView() { setViewBox(0, 0, kgCanvas.w, kgCanvas.h); }
+function kgResetView() {
+  // 复位 = 适配宽度：节点按接近原始尺寸显示（可读），纵向用滚轮/拖拽浏览。
+  // 之前把整幅 3988px 高的画布塞进固定视窗，全图会被压成一条 ~150px 宽的细带。
+  const svg = kgSvg();
+  const cw = svg.clientWidth || 980, ch = svg.clientHeight || 620;
+  const vh = Math.min(kgCanvas.h, Math.max(300, Math.round(kgCanvas.w * ch / cw)));
+  setViewBox(0, 0, kgCanvas.w, vh);
+}
 function kgZoomStep(f) {
   if (!kgVB) kgResetView();
   const { x, y, w, h } = kgVB;
