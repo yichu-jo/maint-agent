@@ -443,12 +443,20 @@ def _order_ok(called: list[str], pairs: list[tuple[str, str]]) -> bool:
     return True
 
 
-def run_trajectory_eval(mode: str = "mock", use_judge: bool = False) -> dict:
+def run_trajectory_eval(mode: str = "mock", use_judge: bool = False,
+                        progress: bool | None = None) -> dict:
+    if progress is None:
+        progress = (mode == "live")
     rows = []
     ttfts: list[int] = []
+    total_cases = len(TRAJECTORY_CASES)
+    if progress:
+        judge_tag = " + LLM-as-a-Judge" if use_judge else ""
+        print(f"[eval] 开始 {mode} 轨迹评测（共 {total_cases} 场景{judge_tag}，依次串行调用）...", flush=True)
     with _sandboxed_store():
         kg = FaultTree()
-        for case in TRAJECTORY_CASES:
+        for idx, case in enumerate(TRAJECTORY_CASES, 1):
+            t_case = time.perf_counter()
             if mode == "live":
                 a = MaintAgent(kg=kg)
             else:
@@ -458,12 +466,15 @@ def run_trajectory_eval(mode: str = "mock", use_judge: bool = False) -> dict:
                 a._start_checklist(case["setup_checklist"])
 
             a.trace.clear()
-            reply, ttft_ms, rounds = "", 0, 0
-            for ev in a.chat_stream(case["query"]):
-                if ev.get("type") == "done":
-                    reply = ev.get("reply", "")
-                    ttft_ms = int(ev.get("ttft_ms", 0))
-                    rounds = int(ev.get("rounds", 0))
+            reply, ttft_ms, rounds, call_err = "", 0, 0, ""
+            try:
+                for ev in a.chat_stream(case["query"]):
+                    if ev.get("type") == "done":
+                        reply = ev.get("reply", "")
+                        ttft_ms = int(ev.get("ttft_ms", 0))
+                        rounds = int(ev.get("rounds", 0))
+            except Exception as e:  # noqa: BLE001 - 单场景异常不中断整轮评测
+                call_err = str(e)[:200]
             ttfts.append(ttft_ms)
 
             called = _extract_called_tools(a.trace)
@@ -482,7 +493,10 @@ def run_trajectory_eval(mode: str = "mock", use_judge: bool = False) -> dict:
                 forbidden_claims=case.get("forbidden_claims") or (),
                 expected_facts=case.get("expected_facts") or (),
             )
-            if mode == "live" and use_judge and faith["faithful"]:
+            if call_err:
+                faith["faithful"] = False
+                faith["hallucinations"].append(f"runtime_error:{call_err}")
+            elif mode == "live" and use_judge and faith["faithful"]:
                 j = llm_judge_faithfulness(a.client, a.model, case["query"], tool_outputs, reply)
                 if not j.get("faithful", True):
                     faith["faithful"] = False
@@ -494,7 +508,28 @@ def run_trajectory_eval(mode: str = "mock", use_judge: bool = False) -> dict:
             if case.get("expect_fsm_state"):
                 fsm_ok = bool(a.fsm and a.fsm.state == case["expect_fsm_state"])
 
-            passed = req_hit and ord_ok and faith["faithful"] and fsm_ok
+            passed = (not call_err) and req_hit and ord_ok and faith["faithful"] and fsm_ok
+            elapsed = time.perf_counter() - t_case
+            if progress:
+                status = "PASS" if passed else "FAIL"
+                print(
+                    f"  [{idx:02d}/{total_cases:02d}] {case['id']} {case['name']} -> {status} "
+                    f"(rounds={rounds}, ttft={ttft_ms}ms, {elapsed:.1f}s)",
+                    flush=True,
+                )
+                if not passed:
+                    reasons = []
+                    if call_err:
+                        reasons.append(f"err={call_err}")
+                    if not req_hit:
+                        reasons.append(f"missing_tools={set(req) - set(called)}")
+                    if not ord_ok:
+                        reasons.append(f"order={called}")
+                    if not fsm_ok:
+                        reasons.append(f"fsm={a.fsm.snapshot() if a.fsm else None}")
+                    if faith["hallucinations"] or faith["missing_facts"]:
+                        reasons.append(f"faith=({faith['hallucinations']}, {faith['missing_facts']})")
+                    print(f"         原因: {'; '.join(reasons)}", flush=True)
             rows.append({
                 "id": case["id"],
                 "name": case["name"],
@@ -503,6 +538,7 @@ def run_trajectory_eval(mode: str = "mock", use_judge: bool = False) -> dict:
                 "order_ok": ord_ok,
                 "faithful": faith["faithful"],
                 "fsm_ok": fsm_ok,
+                "error": call_err,
                 "hallucinations": faith["hallucinations"],
                 "missing_facts": faith["missing_facts"],
                 "called": called,
