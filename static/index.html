@@ -633,15 +633,13 @@ async function send() {
       const handleFrame = (raw) => {
         if (!raw.trim()) return;
         let evName = "message", dataLines = [];
-        for (const line of raw.split(/?
-/)) {
+        for (const line of raw.split(/\r?\n/)) {
           if (line.startsWith("event:")) evName = line.slice(6).trim();
           else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
         }
         if (!dataLines.length) return;
         let ev = {};
-        try { ev = JSON.parse(dataLines.join("
-")); } catch (e) { return; }
+        try { ev = JSON.parse(dataLines.join("\n")); } catch (e) { return; }
         if (evName === "tool_start") {
           $("typing").style.display = "none";
           if (!streamTraceEl) {
@@ -689,9 +687,7 @@ async function send() {
         const { value, done } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
-        const parts = buf.split(/?
-?
-/);
+        const parts = buf.split(/\r?\n\r?\n/);
         buf = parts.pop() || "";
         for (const frame of parts) handleFrame(frame);
       }

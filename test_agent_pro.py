@@ -335,5 +335,35 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertEqual(r3.status_code, 429)
 
 
+class FrontendScriptSyntaxTests(unittest.TestCase):
+    def test_index_sse_patterns_and_inline_js_syntax(self):
+        import re
+        import shutil
+        import subprocess
+        import tempfile
+
+        static_dir = Path(__file__).parent / "static"
+        index_html = (static_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn(r"raw.split(/\r?\n/)", index_html)
+        self.assertIn(r'dataLines.join("\n")', index_html)
+        self.assertIn(r"buf.split(/\r?\n\r?\n/)", index_html)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return
+        for page in sorted(static_dir.glob("*.html")):
+            html = page.read_text(encoding="utf-8")
+            for idx, js in enumerate(re.findall(r"<script[^>]*>(.*?)</script>", html, re.S | re.I), 1):
+                with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                    tf.write(js)
+                    tmp_path = Path(tf.name)
+                try:
+                    proc = subprocess.run([node_bin, "--check", str(tmp_path)],
+                                          capture_output=True, text=True, check=False)
+                    self.assertEqual(proc.returncode, 0, f"{page.name} script#{idx} JS syntax error: {proc.stderr}")
+                finally:
+                    tmp_path.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
