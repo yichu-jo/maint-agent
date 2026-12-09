@@ -13,6 +13,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -21,15 +22,17 @@ from flask import Flask, jsonify, redirect, request, send_from_directory, sessio
 sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
+import auth as auth_hub  # noqa: E402
+import observability  # noqa: E402
+import store  # noqa: E402
 from kg.graph import _beta_params  # noqa: E402
 from kg_review import _is_stale, _read_queue, _write_queue, approve, ensure_draft  # noqa: E402
 from steps import build_step  # noqa: E402
-from tools import DATA_DIR, WORKORDER_DIR, predict_maintenance  # noqa: E402
+from tools import DATA_DIR, predict_maintenance  # noqa: E402
 from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
 
 app = Flask(__name__, static_folder="static")
 STATE_DIR = Path(__file__).parent / "data"
-CONV_PARTS_LOG = DATA_DIR / "conversation_parts.json"   # 对话关联备件记录（自动同步）
 _AGENTS: dict[str, MaintAgent] = {}                     # 会话ID -> Agent 实例
 _AGENTS_LOCK = threading.Lock()
 _AGENTS_MAX = 30                                        # 进程内缓存上限，超出淘汰最早会话
@@ -48,20 +51,44 @@ def _shared_knowledge():
         _RETRIEVER = BM25Retriever()
     return _KG, _RETRIEVER
 
-# ---------- 访问口令（公网演示用） ----------
-# 通过环境变量 MAINT_AGENT_PASS 修改口令；默认口令 maint2026
+# ---------- 用户体系（企业化改造：账号登录 + 角色分级；演示口令保留） ----------
+# 演示口令通过环境变量 MAINT_AGENT_PASS 修改；默认口令 maint2026
 ACCESS_PASS = os.environ.get("MAINT_AGENT_PASS", "maint2026")
-app.secret_key = secrets.token_hex(16)
+auth_hub.ensure_seed()                      # 首次启动播种 admin/worker 默认账号
+app.secret_key = auth_hub.load_secret_key()  # 持久化 secret_key：重启不掉线
 
 
 @app.before_request
 def access_gate():
-    """评委通过口令进入演示；未通过时一律跳到登录页。"""
+    """登录后放行（账号或演示口令任一）；未登录一律跳登录页（健康检查除外）。"""
     if session.get("auth"):
         return None
-    if request.endpoint == "login":
+    if request.endpoint == "login" or request.path == "/api/health":
         return None
     return redirect("/login")
+
+
+@app.before_request
+def request_context_start():
+    """每请求生成 request_id + 起始时间，after_request 里记一条结构化访问日志。"""
+    from flask import g
+    g.rid = secrets.token_hex(6)
+    g.t0 = time.time()
+
+
+@app.after_request
+def request_context_log(response):
+    """访问日志：rid/method/path/status/ms/user/role 一行 JSON（5MB 轮转）。"""
+    from flask import g
+    try:
+        user = (session.get("user") or {})
+        observability.log_access(
+            rid=getattr(g, "rid", "-"), method=request.method, path=request.path,
+            status=response.status_code, ms=int((time.time() - getattr(g, "t0", time.time())) * 1000),
+            user=user.get("username", ""), role=user.get("role", ""))
+    except Exception:  # noqa: BLE001 - 日志失败绝不影响业务响应
+        pass
+    return response
 
 
 @app.before_request
@@ -73,11 +100,64 @@ def vision_upload_guard():
 
 @app.get("/login")
 def login():
+    """登录入口：GET pw= 演示口令通道（映射为演示访客/工人角色）。"""
     pw = request.args.get("pw") or ""
     if pw and pw == ACCESS_PASS:
         session["auth"] = True
+        session["user"] = {"username": "演示访客", "role": "worker", "display_name": "演示访客"}
         return redirect("/")
     return send_from_directory("static", "login.html")
+
+
+@app.post("/login")
+def login_submit():
+    """账号密码登录：校验 users 表（PBKDF2 哈希），失败回登录页带错误标记。"""
+    username = (request.form.get("username") or "").strip()
+    password = request.form.get("password") or ""
+    user = auth_hub.verify_user(username, password)
+    if not user:
+        return redirect("/login?err=1")   # 不回显任何输入内容，只给失败标记
+    session["auth"] = True
+    session["user"] = user
+    return redirect("/")
+
+
+def current_role() -> str:
+    """当前登录角色（未登录视为 worker 下限）。"""
+    return (session.get("user") or {}).get("role", "worker")
+
+
+def _admin_denied():
+    """统一的管理员权限拒绝响应。"""
+    return jsonify({"error": "需要管理员账号（admin）执行该操作"}), 403
+
+
+@app.get("/api/health")
+def health():
+    """存活/就绪探针（免登录门）：服务、数据库、传感线程、LLM 计量。
+
+    企业化用途：负载均衡/容器健康检查、监控抓取。不暴露任何敏感信息。
+    """
+    checks = {}
+    ok = True
+    try:   # SQLite 就绪
+        with store._lock:
+            store._connect().execute("SELECT 1").fetchone()
+        checks["db"] = "ok"
+    except Exception:  # noqa: BLE001
+        checks["db"] = "fail"
+        ok = False
+    checks["sensor_thread"] = "alive" if sensor_hub._started else "stopped"  # noqa: SLF001
+    u = observability.usage_snapshot()
+    return jsonify({
+        "status": "ok" if ok else "degraded",
+        "uptime_s": u["uptime_s"],
+        "kg_version": (_shared_knowledge()[0].data["meta"]["version"] if _KG else None),
+        "sessions": len(_AGENTS),
+        "llm": {"calls": u["calls"], "prompt_tokens": u["prompt_tokens"],
+                "completion_tokens": u["completion_tokens"], "failures": u["failures"]},
+        "checks": checks,
+    }), (200 if ok else 503)
 
 
 def _session_id() -> str:
@@ -151,11 +231,11 @@ def _collect_part_names(agent: MaintAgent, fault_id: str | None) -> list[str]:
 
 def _create_workorder_record(device: str, fault_desc: str, suspect: str,
                              priority: str, parts_needed: list[str]) -> str:
-    """对话自动同步生成工单（与工具版同格式，额外带来源标记）。"""
-    WORKORDER_DIR.mkdir(parents=True, exist_ok=True)
+    """对话自动同步生成工单（与工具版同格式，额外带来源标记），写入 SQLite。"""
     today = datetime.now().strftime("%Y%m%d")
-    existing = list(WORKORDER_DIR.glob(f"WO-{today}-*.json"))
-    wo_no = f"WO-{today}-{len(existing) + 1:03d}"
+    existing = sum(1 for o in store.list_workorders()
+                   if o.get("工单号", "").startswith(f"WO-{today}-"))
+    wo_no = f"WO-{today}-{existing + 1:03d}"
     order = {
         "工单号": wo_no,
         "创建时间": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -167,23 +247,16 @@ def _create_workorder_record(device: str, fault_desc: str, suspect: str,
         "状态": "待处理",
         "来源": "对话自动同步",
     }
-    (WORKORDER_DIR / f"{wo_no}.json").write_text(
-        json.dumps(order, ensure_ascii=False, indent=2), encoding="utf-8")
+    store.add_workorder(order)
     return wo_no
 
 
 def _read_conv_parts() -> list[dict]:
-    if not CONV_PARTS_LOG.exists():
-        return []
-    try:
-        return json.loads(CONV_PARTS_LOG.read_text(encoding="utf-8"))["records"]
-    except Exception:  # noqa: BLE001 - 文件损坏时按空处理，不阻塞演示
-        return []
+    return store.list_conv_parts()
 
 
-def _write_conv_parts(records: list[dict]):
-    CONV_PARTS_LOG.write_text(
-        json.dumps({"records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
+def _add_conv_part(record: dict):
+    store.add_conv_part(record)
 
 
 def _sync_conversation(message: str, reply: str, agent: MaintAgent) -> dict:
@@ -213,8 +286,7 @@ def _sync_conversation(message: str, reply: str, agent: MaintAgent) -> dict:
 
         # 2) 备件关联记录
         cp_id = f"CP-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        records = _read_conv_parts()
-        records.append({
+        _add_conv_part({
             "id": cp_id,
             "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "device": device,
@@ -222,7 +294,6 @@ def _sync_conversation(message: str, reply: str, agent: MaintAgent) -> dict:
             "wo_no": wo_no or "",
             "parts": parts,
         })
-        _write_conv_parts(records)
 
         # 3) 知识回流待审核队列（与维修入库同格式，可被审核并入图谱）
         kg_id = f"K-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
@@ -384,7 +455,9 @@ def api_kg_learning(fault_id):
 
 @app.post("/api/kg/learning/reset")
 def api_kg_learning_reset():
-    """清空学习统计（演示复位用）。"""
+    """清空学习统计（演示复位用，需管理员）。"""
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(silent=True) or {}
     ft = get_agent().kg
     cleared = ft.reset_stats(data.get("fault_id"))
@@ -396,30 +469,26 @@ def api_kg_learning_reset():
 
 @app.get("/api/workorders")
 def workorders():
-    orders = []
-    for path in sorted(WORKORDER_DIR.glob("WO-*.json"), reverse=True):
-        orders.append(json.loads(path.read_text(encoding="utf-8")))
-    return jsonify(orders)
+    return jsonify(store.list_workorders())
 
 
 @app.post("/api/workorders/delete")
 def workorder_delete():
-    """删除指定工单（演示数据可删减）。"""
+    """删除指定工单（演示数据可删减，需管理员）。"""
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     wo_no = (data.get("wo_no") or "").strip()
     if not re.fullmatch(r"WO-\d{8}-\d{3}", wo_no):
         return jsonify({"error": "工单号格式不正确"}), 400
-    path = WORKORDER_DIR / f"{wo_no}.json"
-    if path.exists():
-        path.unlink()
+    if store.delete_workorder(wo_no):
         return jsonify({"ok": True, "message": f"工单 {wo_no} 已删除"})
     return jsonify({"error": f"未找到工单 {wo_no}"}), 404
 
 
 @app.get("/api/parts")
 def parts():
-    inventory = json.loads((DATA_DIR / "parts_inventory.json").read_text(encoding="utf-8"))
-    return jsonify(inventory["parts"])
+    return jsonify(store.list_parts())
 
 
 @app.get("/api/partslog")
@@ -430,20 +499,19 @@ def partslog():
 
 @app.post("/api/partslog/delete")
 def partslog_delete():
-    """删除指定对话备件关联记录。"""
+    """删除指定对话备件关联记录（需管理员）。"""
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     pid = (data.get("id") or "").strip()
-    records = [r for r in _read_conv_parts() if r["id"] != pid]
-    if len(records) == len(_read_conv_parts()):
+    if not store.delete_conv_part(pid):
         return jsonify({"error": f"未找到记录 {pid}"}), 404
-    _write_conv_parts(records)
     return jsonify({"ok": True, "message": f"记录 {pid} 已删除"})
 
 
 @app.get("/api/repairs")
 def repairs():
-    log = json.loads((DATA_DIR / "repair_log.json").read_text(encoding="utf-8"))
-    return jsonify(list(reversed(log["records"])))
+    return jsonify(list(reversed(store.list_repairs())))
 
 
 @app.get("/api/predict")
@@ -494,7 +562,9 @@ def pending_draft():
 
 @app.post("/api/pending/delete")
 def pending_delete():
-    """从知识回流队列中删除指定案例（不并入图谱）。"""
+    """从知识回流队列中删除指定案例（不并入图谱，需管理员）。"""
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     rid = (data.get("record_id") or "").strip()
     items = _read_queue()
@@ -507,7 +577,9 @@ def pending_delete():
 
 @app.post("/api/review/approve")
 def review_approve():
-    """知识回流一键审核：案例根因并入故障树图谱。"""
+    """知识回流一键审核：案例根因并入故障树图谱（需管理员）。"""
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     rid = (data.get("record_id") or "").strip()
     if not rid:
@@ -562,9 +634,8 @@ def dashboard():
     """总览首页一次性数据：设备状态、指标、故障TOP、紧急告警、待办保养。"""
     kg = get_agent().kg
     devices = _read_json(STATE_DIR / "devices.json", {"devices": []})["devices"]
-    repairs = _read_json(DATA_DIR / "repair_log.json", {"records": []})["records"]
-    orders = [json.loads(p.read_text(encoding="utf-8"))
-              for p in sorted(WORKORDER_DIR.glob("WO-*.json"), reverse=True)]
+    repairs = store.list_repairs()
+    orders = store.list_workorders()
     tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
 
     today = datetime.now().strftime("%Y-%m-%d")
@@ -679,6 +750,8 @@ def maint_task_done():
 
 @app.post("/api/maint/tasks/delete")
 def maint_task_delete():
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     tid = (data.get("task_id") or "").strip()
     tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
@@ -696,6 +769,8 @@ def maint_history():
 
 @app.post("/api/maint/history/delete")
 def maint_history_delete():
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     hid = (data.get("id") or "").strip()
     records = _read_json(STATE_DIR / "maint_history.json", {"records": []})["records"]
@@ -773,6 +848,8 @@ def _split_codes(text: str) -> list[str]:
 
 @app.post("/api/kg/fault/save")
 def kg_fault_save():
+    if current_role() != "admin":
+        return _admin_denied()
     data = request.get_json(force=True)
     name = (data.get("name") or "").strip()
     if not name:

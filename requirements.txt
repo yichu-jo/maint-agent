@@ -1,4 +1,5 @@
 flask>=3.0
+werkzeug>=3.0
 openai>=1.40
 gunicorn>=21.2
 openpyxl>=3.1

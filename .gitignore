@@ -1,0 +1,10 @@
+# 运行时状态不入库
+__pycache__/
+*.pyc
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/.secret_key
+data/users.db*
+data/maint.db*
+data/logs/

@@ -1,0 +1,33 @@
+name: CI
+
+# 企业化改造第二批（三）：push / PR 自动跑全量测试（157+ 项），
+# 通过才允许合并——仓库的门禁。
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: 安装依赖
+        run: |
+          pip install -r requirements.txt
+          pip install pytest
+      - name: 全量单元/集成测试（无需真实 API Key，LLM 一律 mock）
+        run: |
+          python -m pytest test_*.py -q --tb=short
+      - name: 全链路评测基线（故障匹配/检索/端到端，确定性）
+        run: |
+          python benchmark_full.py
+      - name: 近似码校验基线
+        run: |
+          python benchmark_code_check.py

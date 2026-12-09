@@ -14,6 +14,7 @@ from fsm import StepFSM, build_from_cause
 from kg.graph import FaultTree
 from rag.retriever import BM25Retriever
 from tools import TOOLS_SCHEMA, dispatch
+import observability
 
 BASE_DIR = Path(__file__).parent
 
@@ -362,18 +363,21 @@ class MaintAgent:
     # ---------- 主循环 ----------
 
     def _call_llm(self):
-        """调用 DeepSeek，网络抖动/超时自动重试（演示现场容错）。"""
+        """调用 DeepSeek，网络抖动/超时自动重试（演示现场容错）；成功记账 token 用量。"""
         last_err: Exception | None = None
         for attempt in range(3):
             try:
-                return self.client.chat.completions.create(
+                resp = self.client.chat.completions.create(
                     model=self.model,
                     messages=self.messages,
                     tools=self.all_schemas,
                     temperature=0.3,
                     timeout=60,
                 )
+                observability.record_llm(getattr(resp, "usage", None))
+                return resp
             except Exception as e:  # noqa: BLE001 - 网络类异常统一重试
+                observability.record_llm_failure()
                 last_err = e
                 if attempt < 2:
                     time.sleep(1.5 * (attempt + 1))
