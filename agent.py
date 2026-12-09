@@ -224,6 +224,43 @@ class MaintAgent:
         self.fsm_alert: str | None = None  # 本轮状态机拦截话术（前端强渲染，不依赖模型转述）
         self.fsm_snapshot: dict | None = None  # 本轮结束时的状态机快照，供前端渲染进度
 
+    # ---------- 会话上下文 & 状态机序列化 ----------
+
+    def export_state(self) -> dict:
+        """导出当前会话历史与 StepFSM 状态，供 SQLite 持久化（支持重启/多 Worker 断点续查）。"""
+        return {
+            "messages": [dict(m) for m in self.messages],
+            "fsm": self.fsm.to_dict() if self.fsm else None,
+            "last_cause": dict(self._last_cause) if self._last_cause else {},
+            "step": dict(self.step) if self.step else None,
+            "fsm_snapshot": dict(self.fsm_snapshot) if self.fsm_snapshot else None,
+            "fsm_alert": self.fsm_alert,
+        }
+
+    def import_state(self, state: dict) -> None:
+        """从持久化字典恢复对话上下文与 StepFSM 排查进度。"""
+        if not isinstance(state, dict):
+            return
+        raw_msgs = state.get("messages")
+        if isinstance(raw_msgs, list) and raw_msgs:
+            restored = [dict(m) for m in raw_msgs if isinstance(m, dict)]
+            if restored and restored[0].get("role") == "system":
+                restored[0] = {"role": "system", "content": SYSTEM_PROMPT}
+                self.messages = restored
+            elif restored:
+                self.messages = [{"role": "system", "content": SYSTEM_PROMPT}] + restored
+        fsm_data = state.get("fsm")
+        self.fsm = StepFSM.from_dict(fsm_data) if isinstance(fsm_data, dict) else None
+        lc = state.get("last_cause")
+        self._last_cause = dict(lc) if isinstance(lc, dict) else {}
+        st = state.get("step")
+        self.step = dict(st) if isinstance(st, dict) else None
+        snap = state.get("fsm_snapshot")
+        self.fsm_snapshot = (
+            dict(snap) if isinstance(snap, dict) else (self.fsm.snapshot() if self.fsm else None)
+        )
+        self.fsm_alert = state.get("fsm_alert")
+
     # ---------- 排查步骤状态机 ----------
 
     def _start_checklist(self, fault_id: str, cause_id: str = "") -> str:

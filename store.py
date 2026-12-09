@@ -46,6 +46,9 @@ def _connect() -> sqlite3.Connection:
             seq INTEGER PRIMARY KEY AUTOINCREMENT, record_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)""")
         _conn.execute("""CREATE TABLE IF NOT EXISTS rag_dynamic_docs (
             doc_id TEXT PRIMARY KEY, doc_name TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS agent_sessions (
+            sid TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL, data TEXT NOT NULL)""")
         _conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         _conn.execute("CREATE TABLE IF NOT EXISTS ext_meta (key TEXT PRIMARY KEY, value TEXT)")
         _conn.commit()
@@ -327,12 +330,60 @@ def list_rag_docs() -> list[dict]:
     return [{"doc_id": r[0], "doc_name": r[1], "text": r[2], "created_at": r[3]} for r in rows]
 
 
+# ---------- Agent 会话与 FSM 状态持久化 ----------
+
+def save_session_state(sid: str, state: dict, username: str = "") -> None:
+    import time
+    if not sid:
+        return
+    ts = time.strftime("%Y-%m-%d %H:%M:%S")
+    payload = json.dumps(state, ensure_ascii=False)
+    with _lock:
+        _connect().execute(
+            "INSERT OR REPLACE INTO agent_sessions(sid, username, updated_at, data) VALUES(?,?,?,?)",
+            (str(sid), str(username or ""), ts, payload),
+        )
+        _conn.commit()
+
+
+def load_session_state(sid: str) -> dict | None:
+    if not sid:
+        return None
+    with _lock:
+        row = _connect().execute(
+            "SELECT data FROM agent_sessions WHERE sid = ?", (str(sid),)
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        parsed = json.loads(row[0])
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:  # noqa: BLE001 - 损坏会话记录不影响新建会话
+        return None
+
+
+def delete_session_state(sid: str) -> bool:
+    if not sid:
+        return False
+    with _lock:
+        cur = _connect().execute("DELETE FROM agent_sessions WHERE sid = ?", (str(sid),))
+        _conn.commit()
+    return cur.rowcount > 0
+
+
+def count_sessions() -> int:
+    with _lock:
+        row = _connect().execute("SELECT COUNT(*) FROM agent_sessions").fetchone()
+    return int(row[0]) if row else 0
+
+
 def reset_for_test():
     """测试用：清库（含 meta，回到未迁移状态）。"""
     global _conn
     with _lock:
         _connect()   # 先建表（可能触发迁移），再清空
         for t in ("workorders", "repair_records", "parts", "conv_parts",
-                  "kg_snapshots", "pending_reviews", "rag_dynamic_docs", "meta", "ext_meta"):
+                  "kg_snapshots", "pending_reviews", "rag_dynamic_docs",
+                  "agent_sessions", "meta", "ext_meta"):
             _conn.execute(f"DELETE FROM {t}")
         _conn.commit()

@@ -44,7 +44,7 @@ class BayesLearningTests(unittest.TestCase):
         self.assertLess(after["C_LOOSE_WIRING"], before["C_LOOSE_WIRING"])
 
     def test_repeated_hits_promote_rank(self):
-        """重复确认真实根因后，该诱因在成本档内排名上升（演示核心）。"""
+        """重复确认真实根因后，该诱因在成本档内排名上升（贝叶斯自学习核心）。"""
         r0 = next(c["rank"] for c in self.kg.ranked_causes(FAULT) if c["id"] == "C_PARAM_DRIFT")
         for i in range(5):
             self.kg.observe_outcome(FAULT, "C_PARAM_DRIFT", f"R-TEST-{i}")

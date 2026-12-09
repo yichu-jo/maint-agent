@@ -426,6 +426,94 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertEqual(r.status_code, 204)
 
 
+class SessionPersistenceTests(unittest.TestCase):
+    def test_chat_and_fsm_survive_agent_cache_eviction_and_restart(self):
+        import os
+        import tempfile
+        import store
+        from kg.graph import FaultTree
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            kg_copy = tmp / "fault_tree.json"
+            kg_copy.write_text((Path(__file__).parent / "kg" / "fault_tree.json").read_text(encoding="utf-8"), encoding="utf-8")
+            old_db = store.DB_FILE
+            old_conn = store._conn
+            store._conn = None
+            store.DB_FILE = tmp / "maint.db"
+            try:
+                with patch.object(webapp, "STATE_DIR", tmp):
+                    a1 = MaintAgent(api_key="test-key", kg=FaultTree(kg_copy))
+
+                    def fake_create(**kwargs):
+                        msgs = kwargs["messages"]
+                        if msgs[-1]["role"] == "user":
+                            return SimpleNamespace(
+                                choices=[SimpleNamespace(message=SimpleNamespace(
+                                    content="",
+                                    tool_calls=[SimpleNamespace(
+                                        id="call_start",
+                                        model_dump=lambda: {
+                                            "id": "call_start", "type": "function",
+                                            "function": {"name": "start_checklist", "arguments": '{"fault_id": "F_SERVO_OVERLOAD"}'},
+                                        },
+                                        function=SimpleNamespace(name="start_checklist", arguments='{"fault_id": "F_SERVO_OVERLOAD"}'),
+                                    )],
+                                ))],
+                                usage=None,
+                            )
+                        return SimpleNamespace(
+                            choices=[SimpleNamespace(message=SimpleNamespace(content="请先做第1步：断电验电后查端子。", tool_calls=None))],
+                            usage=None,
+                        )
+
+                    a1.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+                    webapp._AGENTS.clear()
+
+                    c = webapp.app.test_client()
+                    with c.session_transaction() as sess:
+                        sess["auth"] = True
+                        sess["sid"] = "persist-sid-1"
+                        sess["user"] = {"username": "worker", "role": "worker", "display_name": "张师傅"}
+
+                    webapp._AGENTS["persist-sid-1"] = a1
+                    r_chat = c.post("/api/chat", json={"message": "VMC850 报 431"})
+                    self.assertEqual(r_chat.status_code, 200)
+                    self.assertIsNotNone(store.load_session_state("persist-sid-1"))
+
+                    # 模拟进程重启 / 会话池缓存被清空：无缓存 Agent 且无 API Key 时，/api/history 与 /api/fsm 仍从 SQLite 恢复
+                    webapp._AGENTS.clear()
+                    with patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}, clear=False), \
+                         patch("agent._load_api_key", return_value=None):
+                        hist = c.get("/api/history").get_json()
+                        self.assertEqual(len(hist["messages"]), 2)
+                        self.assertEqual(hist["messages"][-1]["text"], "请先做第1步：断电验电后查端子。")
+                        fsm_res = c.get("/api/fsm").get_json()
+                        self.assertIsNotNone(fsm_res["fsm"])
+                        self.assertEqual(fsm_res["fsm"]["fault_id"], "F_SERVO_OVERLOAD")
+                        self.assertEqual(fsm_res["fsm"]["progress"], "0/3")
+
+                        # /api/chat/stream 对 FSM 的跳步拦截在恢复后的 Agent 上同样生效
+                        with patch("agent._load_api_key", return_value="test-key"):
+                            resp_jump = c.post("/api/chat/stream", json={"message": "直接做第 3 步"})
+                            self.assertEqual(resp_jump.status_code, 200)
+                            frames = _parse_sse(resp_jump.data)
+                            self.assertIn("fsm_alert", [n for n, _ in frames])
+
+                    # 重置会话清理 SQLite 持久化记录
+                    r_reset = c.post("/api/reset")
+                    self.assertEqual(r_reset.status_code, 200)
+                    self.assertIsNone(store.load_session_state("persist-sid-1"))
+                    self.assertEqual(c.get("/api/history").get_json()["messages"], [])
+                    self.assertIsNone(c.get("/api/fsm").get_json()["fsm"])
+            finally:
+                if store._conn is not None:
+                    store._conn.close()
+                store._conn = old_conn
+                store.DB_FILE = old_db
+                webapp._AGENTS.clear()
+
+
 class FrontendScriptSyntaxTests(unittest.TestCase):
     def test_index_sse_patterns_and_inline_js_syntax(self):
         import re

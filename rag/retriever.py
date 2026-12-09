@@ -11,7 +11,9 @@ import hashlib
 import json
 import math
 import os
+import re
 import threading
+import urllib.request
 from math import log
 from pathlib import Path
 
@@ -395,18 +397,195 @@ class VectorRetriever:
         ]
 
 
-# ---------- 4. RRF 混合检索器（BM25 + 向量 + 优雅降级） ----------
+# ---------- 4. 两阶段重排器（零依赖交叉特征精排 & 兼容 Cross-Encoder Rerank API） ----------
+
+_ALNUM_CODE_PAT = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z]{1,4}\d{1,4}[A-Z]?|\d{3,4}|L-HM\s*\d+|VG\d+|BT\d{2})(?![A-Za-z0-9])", re.I)
+
+
+class BaseReranker:
+    name: str = "none"
+
+    def rerank(self, query: str, candidates: list[dict], top_k: int) -> list[dict]:
+        raise NotImplementedError
+
+
+_RERANK_MANUAL_EXTRA = ("怎么查", "会报什么", "要注意什么")
+
+
+class LexicalCrossReranker(BaseReranker):
+    """零依赖两阶段交叉特征精排器。
+
+    结合一阶段双路得分分布（保留 BM25/向量原始分差）与精细交叉交互信号：
+      1. 精确报警码/规格代号词边界匹配（标题重权、正文加权）；
+      2. 【小节】标题与查询双字组 IDF 覆盖度；
+      3. 同句共现紧密度（单句/单行内命中的最大查询词比率，克服词袋跨句漂移）；
+      4. 文档类型意图对齐与一阶段归一化得分融合。
+    """
+
+    def __init__(self, name: str = "cross-feature-v1"):
+        self.name = name
+
+    @staticmethod
+    def _extract_codes(text: str) -> set[str]:
+        return {re.sub(r"\s+", "", m.group(0)).upper() for m in _ALNUM_CODE_PAT.finditer(text or "")}
+
+    def _score_candidate(self, q_terms: set[str], term_weights: dict[str, float], total_w: float,
+                         q_codes: set[str], intents: set[str], cand: dict,
+                         max_rrf: float, max_bm25: float, max_vec: float) -> float:
+        text = cand.get("text") or ""
+        doc = cand.get("doc") or ""
+        rrf_norm = float(cand.get("score", 0.0)) / max(max_rrf, 1e-9)
+        bm25_norm = float(cand.get("bm25_score", 0.0)) / max(max_bm25, 1e-9) if max_bm25 > 0 else 0.0
+        vec_norm = float(cand.get("vec_score", 0.0)) / max(max_vec, 1e-9) if max_vec > 0 else 0.0
+
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        headers = " ".join(ln for ln in lines if ln.startswith("【"))
+        header_terms = set(_bigrams(headers)) if headers else set()
+
+        def _w_cov(terms: set[str]) -> float:
+            if not q_terms or not terms or total_w <= 0:
+                return 0.0
+            return sum(term_weights[t] for t in (q_terms & terms)) / total_w
+
+        # 1) 精确型号 / 报警码命中（标题 + 正文）
+        code_score = 0.0
+        if q_codes:
+            h_codes = self._extract_codes(headers)
+            b_codes = self._extract_codes(text)
+            for code in q_codes:
+                if code in h_codes:
+                    code_score += 0.45
+                elif code in b_codes:
+                    code_score += 0.25
+
+        # 2) 【小节】标题 IDF 加权覆盖率
+        title_cov = _w_cov(header_terms)
+
+        # 3) 同句共现紧密度：找 IDF 加权查询覆盖最高的单行/单句
+        clauses = [c.strip() for ln in lines for c in re.split(r"[。；;!！?？]", ln) if c.strip()]
+        best_clause_cov = max((_w_cov(set(_bigrams(cl))) for cl in clauses), default=0.0)
+
+        # 4) 全块 IDF 加权覆盖率 + 文档意图
+        chunk_cov = _w_cov(set(_bigrams(text)))
+        intent_bonus = 0.25 if (intents and _doc_type(doc) in intents) else 0.0
+
+        return (
+            0.35 * bm25_norm
+            + 0.15 * rrf_norm
+            + 0.10 * vec_norm
+            + 0.40 * code_score
+            + 0.30 * title_cov
+            + 0.30 * best_clause_cov
+            + 0.15 * chunk_cov
+            + intent_bonus
+        )
+
+    def rerank(self, query: str, candidates: list[dict], top_k: int) -> list[dict]:
+        if not candidates:
+            return []
+        q_raw = query or ""
+        expanded = _expand_query_synonyms(q_raw)
+        q_terms = set(_bigrams(expanded))
+        q_codes = self._extract_codes(q_raw)
+        intents = {t for t, ws in _DOC_TYPE_INTENTS if any(w in q_raw for w in ws)}
+        if not intents and any(w in q_raw for w in _RERANK_MANUAL_EXTRA):
+            intents.add("manual")
+        max_rrf = max((float(c.get("score", 0.0)) for c in candidates), default=1.0) or 1.0
+        max_bm25 = max((float(c.get("bm25_score", 0.0)) for c in candidates), default=0.0)
+        max_vec = max((float(c.get("vec_score", 0.0)) for c in candidates), default=0.0)
+
+        # 基于候选池统计查询词的局部 IDF，自动降权“怎么/什么/故障”等高频虚词
+        n_cands = len(candidates)
+        cand_term_sets = [set(_bigrams(c.get("text") or "")) for c in candidates]
+        term_weights: dict[str, float] = {}
+        for t in q_terms:
+            df = sum(1 for ts in cand_term_sets if t in ts)
+            term_weights[t] = log((n_cands + 1.0) / (df + 0.5)) + 0.5
+        total_w = sum(term_weights.values()) or 1.0
+
+        rescored: list[tuple[float, dict]] = []
+        for cand in candidates:
+            s = self._score_candidate(
+                q_terms, term_weights, total_w, q_codes, intents, cand, max_rrf, max_bm25, max_vec
+            )
+            item = dict(cand)
+            item["coarse_score"] = round(float(cand.get("score", 0.0)), 6)
+            item["score"] = round(s, 4)
+            rescored.append((s, item))
+        rescored.sort(key=lambda x: -x[0])
+        return [item for _, item in rescored[:top_k]]
+
+
+class ApiReranker(BaseReranker):
+    """兼容 Jina / Cohere / SiliconFlow / BGE-Reranker HTTP API 的交叉编码器重排器。"""
+
+    def __init__(self, api_key: str,
+                 endpoint: str = "https://api.siliconflow.cn/v1/rerank",
+                 model: str = "BAAI/bge-reranker-v2-m3",
+                 timeout: float = 15.0,
+                 fallback: BaseReranker | None = None):
+        self.api_key = (api_key or "").strip()
+        self.endpoint = (endpoint or "https://api.siliconflow.cn/v1/rerank").strip()
+        self.model = (model or "BAAI/bge-reranker-v2-m3").strip()
+        self.timeout = float(timeout)
+        self.fallback = fallback or LexicalCrossReranker()
+        self.name = f"api:{self.model}"
+        self._degraded = False
+
+    def rerank(self, query: str, candidates: list[dict], top_k: int) -> list[dict]:
+        if not candidates:
+            return []
+        payload = json.dumps({
+            "model": self.model,
+            "query": query,
+            "documents": [c.get("text", "") for c in candidates],
+            "top_n": min(top_k, len(candidates)),
+        }, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self.endpoint,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            results = body.get("results") or []
+            if not results:
+                raise ValueError("empty rerank results")
+            out: list[dict] = []
+            for r in sorted(results, key=lambda x: -float(x.get("relevance_score", 0.0))):
+                idx = int(r["index"])
+                if 0 <= idx < len(candidates):
+                    item = dict(candidates[idx])
+                    item["coarse_score"] = round(float(item.get("score", 0.0)), 6)
+                    item["score"] = round(float(r.get("relevance_score", 0.0)), 4)
+                    out.append(item)
+                if len(out) >= top_k:
+                    break
+            self._degraded = False
+            return out
+        except Exception:  # noqa: BLE001 - 在线精排失败平滑回退至本地交叉特征精排
+            self._degraded = True
+            return self.fallback.rerank(query, candidates, top_k)
+
+
+# ---------- 5. RRF 混合检索器（BM25 + 向量 + 可选两阶段 Rerank + 优雅降级） ----------
 
 class HybridRetriever:
     def __init__(self, bm25: BM25Retriever | None = None, vector: VectorRetriever | None = None,
                  rrf_k: int = 60, bm25_weight: float = 1.0, vector_weight: float = 0.5,
-                 recall_k: int = 12):
+                 recall_k: int = 12, reranker: BaseReranker | None = None):
         self.bm25 = bm25 if bm25 is not None else BM25Retriever()
         self.vector = vector
         self.rrf_k = max(1, int(rrf_k))
         self.bm25_weight = float(bm25_weight)
         self.vector_weight = float(vector_weight)
         self.recall_k = max(1, int(recall_k))
+        self.reranker = reranker
         self._degraded = False
         self._last_error = ""
 
@@ -415,17 +594,21 @@ class HybridRetriever:
         for rank, h in enumerate(bm25_hits, 1):
             key = (h["doc"], h["text"])
             entry = fused.setdefault(key, {
-                "doc": h["doc"], "text": h["text"], "score": 0.0, "sources": [],
+                "doc": h["doc"], "text": h["text"], "score": 0.0,
+                "bm25_score": 0.0, "vec_score": 0.0, "sources": [],
             })
             entry["score"] += self.bm25_weight / (self.rrf_k + rank)
+            entry["bm25_score"] = max(entry["bm25_score"], float(h.get("score", 0.0)))
             if "bm25" not in entry["sources"]:
                 entry["sources"].append("bm25")
         for rank, h in enumerate(vector_hits, 1):
             key = (h["doc"], h["text"])
             entry = fused.setdefault(key, {
-                "doc": h["doc"], "text": h["text"], "score": 0.0, "sources": [],
+                "doc": h["doc"], "text": h["text"], "score": 0.0,
+                "bm25_score": 0.0, "vec_score": 0.0, "sources": [],
             })
             entry["score"] += self.vector_weight / (self.rrf_k + rank)
+            entry["vec_score"] = max(entry["vec_score"], float(h.get("score", 0.0)))
             if "vector" not in entry["sources"]:
                 entry["sources"].append("vector")
         ranked = sorted(fused.values(), key=lambda x: -x["score"])
@@ -435,6 +618,8 @@ class HybridRetriever:
                 "doc": item["doc"],
                 "text": item["text"],
                 "score": round(item["score"], 6),
+                "bm25_score": item["bm25_score"],
+                "vec_score": item["vec_score"],
                 "sources": item["sources"],
             })
         return out
@@ -453,12 +638,20 @@ class HybridRetriever:
                 self._last_error = str(e)[:160]
                 vector_hits = []
         if self.vector is None or self._degraded or not vector_hits:
-            hits = bm25_hits[:top_k]
+            candidates = bm25_hits[:fetch_k]
         else:
-            hits = self._rrf_fuse(bm25_hits, vector_hits, top_k=top_k)
+            candidates = self._rrf_fuse(bm25_hits, vector_hits, top_k=fetch_k)
+
+        if self.reranker is not None and candidates:
+            hits = self.reranker.rerank(query, candidates, top_k=top_k)
+        else:
+            hits = candidates[:top_k]
+
+        st = self.status()
         return {
-            "mode": self.status()["mode"],
-            "embedder": self.status()["embedder"],
+            "mode": st["mode"],
+            "embedder": st["embedder"],
+            "reranker": st["reranker"],
             "hits": hits,
             "bm25_hits": bm25_hits[:top_k],
             "vector_hits": vector_hits[:top_k],
@@ -497,9 +690,13 @@ class HybridRetriever:
         else:
             mode = "hybrid"
             embedder_name = self.vector.embedder.name
+        reranker_name = self.reranker.name if self.reranker is not None else "none"
+        if isinstance(self.reranker, ApiReranker) and self.reranker._degraded:
+            reranker_name = f"fallback:{self.reranker.fallback.name}"
         return {
             "mode": mode,
             "embedder": embedder_name,
+            "reranker": reranker_name,
             "chunks": len(self.bm25.chunks),
             "rrf_k": self.rrf_k,
         }
@@ -507,13 +704,31 @@ class HybridRetriever:
     @classmethod
     def from_env(cls, corpus_dir: Path = CORPUS_DIR) -> "HybridRetriever":
         bm25 = BM25Retriever(corpus_dir)
+        rerank_key = os.environ.get("RERANK_API_KEY", "").strip()
+        rerank_mode = os.environ.get("MAINT_RAG_RERANK", "").strip().lower()
+        reranker: BaseReranker | None = None
+        if rerank_key:
+            endpoint = os.environ.get("RERANK_ENDPOINT", "").strip() or "https://api.siliconflow.cn/v1/rerank"
+            r_model = os.environ.get("RERANK_MODEL", "").strip() or "BAAI/bge-reranker-v2-m3"
+            reranker = ApiReranker(api_key=rerank_key, endpoint=endpoint, model=r_model)
+        elif rerank_mode in ("1", "true", "yes", "lexical", "cross"):
+            reranker = LexicalCrossReranker()
+
         api_key = os.environ.get("EMBEDDING_API_KEY", "").strip()
         if api_key:
             base_url = os.environ.get("EMBEDDING_BASE_URL", "").strip() or "https://api-inference.modelscope.cn/v1"
             model = os.environ.get("EMBEDDING_MODEL", "").strip() or "BAAI/bge-m3"
             embedder = OpenAIEmbedder(api_key=api_key, base_url=base_url, model=model)
-            return cls(bm25=bm25, vector=VectorRetriever(embedder, corpus_dir=corpus_dir))
+            return cls(
+                bm25=bm25,
+                vector=VectorRetriever(embedder, corpus_dir=corpus_dir),
+                reranker=reranker or LexicalCrossReranker(),
+            )
         if os.environ.get("MAINT_RAG_MODE", "").strip().lower() == "hybrid_local":
             embedder = CharNgramDenseEmbedder()
-            return cls(bm25=bm25, vector=VectorRetriever(embedder, corpus_dir=corpus_dir))
-        return cls(bm25=bm25, vector=None)
+            return cls(
+                bm25=bm25,
+                vector=VectorRetriever(embedder, corpus_dir=corpus_dir),
+                reranker=reranker or LexicalCrossReranker(),
+            )
+        return cls(bm25=bm25, vector=None, reranker=reranker)

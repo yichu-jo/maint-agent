@@ -66,6 +66,21 @@ class StoreTests(unittest.TestCase):
             marks = store._conn.execute("SELECT COUNT(*) FROM meta").fetchone()[0]
         self.assertEqual(marks, 4)   # 四类数据各一个标记，无重复
 
+    def test_agent_session_crud(self):
+        self.assertIsNone(store.load_session_state("missing"))
+        state = {
+            "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "报 431"}],
+            "fsm": {"session_id": "S-1", "fault_id": "F_SERVO_OVERLOAD", "steps": [{"no": 1, "text": "断电", "status": "pending"}], "cursor": 0, "state": "in_progress"},
+        }
+        store.save_session_state("sid-1", state, username="worker")
+        self.assertEqual(store.count_sessions(), 1)
+        loaded = store.load_session_state("sid-1")
+        self.assertEqual(loaded["messages"][1]["content"], "报 431")
+        self.assertEqual(loaded["fsm"]["fault_id"], "F_SERVO_OVERLOAD")
+        self.assertTrue(store.delete_session_state("sid-1"))
+        self.assertIsNone(store.load_session_state("sid-1"))
+        self.assertEqual(store.count_sessions(), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

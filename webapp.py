@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
 import auth as auth_hub  # noqa: E402
+from fsm import StepFSM  # noqa: E402
 import observability  # noqa: E402
 import store  # noqa: E402
 from kg.graph import _beta_params  # noqa: E402
@@ -270,12 +271,17 @@ def health():
         ok = False
     checks["sensor_thread"] = "alive" if sensor_hub._started else "stopped"  # noqa: SLF001
     u = observability.usage_snapshot()
+    try:
+        persisted_sessions = store.count_sessions()
+    except Exception:  # noqa: BLE001
+        persisted_sessions = None
     return jsonify({
         "status": "ok" if ok else "degraded",
         "uptime_s": u["uptime_s"],
         "kg_version": (_shared_knowledge()[0].data["meta"]["version"] if _KG else None),
         "rag": (_RETRIEVER.status() if _RETRIEVER and hasattr(_RETRIEVER, "status") else None),
         "sessions": len(_AGENTS),
+        "sessions_persisted": persisted_sessions,
         "llm": {"calls": u["calls"], "prompt_tokens": u["prompt_tokens"],
                 "completion_tokens": u["completion_tokens"], "failures": u["failures"]},
         "checks": checks,
@@ -320,7 +326,7 @@ def _get_session_lock(sid: str) -> threading.Lock:
 
 
 def _peek_agent() -> MaintAgent | None:
-    """只读取当前会话已有的 Agent，不触发初始化（避免非对话页面依赖 LLM Key 或占用会话池）。"""
+    """只读取当前会话已有的内存 Agent，不触发初始化（避免非对话页面依赖 LLM Key 或占用会话池）。"""
     sid = session.get("sid")
     if not sid:
         return None
@@ -328,17 +334,44 @@ def _peek_agent() -> MaintAgent | None:
         return _AGENTS.get(sid)
 
 
+def _peek_session_state() -> dict | None:
+    """读取当前会话状态（内存优先，未命中则读 SQLite 持久化记录），无需初始化 MaintAgent。"""
+    sid = session.get("sid")
+    if not sid:
+        return None
+    agent = _peek_agent()
+    if agent is not None:
+        if hasattr(agent, "export_state"):
+            return agent.export_state()
+        fsm_obj = getattr(agent, "fsm", None)
+        return {
+            "messages": list(getattr(agent, "messages", [])),
+            "fsm": fsm_obj.to_dict() if hasattr(fsm_obj, "to_dict") else (fsm_obj.snapshot() if fsm_obj else None),
+            "fsm_snapshot": getattr(agent, "fsm_snapshot", None),
+        }
+    return store.load_session_state(sid)
+
+
+def _persist_agent_state(sid: str, agent, username: str = "") -> None:
+    """每轮交互后将对话历史与 StepFSM 快照落盘至 SQLite，支持断点续查。"""
+    if hasattr(agent, "export_state"):
+        store.save_session_state(sid, agent.export_state(), username=username)
+
+
 def get_agent() -> MaintAgent:
-    """按浏览器会话取 Agent 实例；多人并发时对话历史各自独立、互不污染。"""
+    """按浏览器会话取 Agent 实例；内存未命中时自动从 SQLite 恢复会话历史与 StepFSM 状态。"""
     sid = _session_id()
     with _AGENTS_LOCK:
         agent = _AGENTS.get(sid)
         if agent is None:
             kg, retriever = _shared_knowledge()
             agent = MaintAgent(kg=kg, retriever=retriever)
+            saved = store.load_session_state(sid)
+            if saved:
+                agent.import_state(saved)
             _AGENTS[sid] = agent
             _SESSION_LOCKS.setdefault(sid, threading.Lock())
-            while len(_AGENTS) > _AGENTS_MAX:   # 淘汰最早创建的会话
+            while len(_AGENTS) > _AGENTS_MAX:   # 淘汰最早创建的会话（状态已落盘 SQLite，随时无感恢复）
                 evicted = next(iter(_AGENTS))
                 _AGENTS.pop(evicted, None)
                 _SESSION_LOCKS.pop(evicted, None)
@@ -487,13 +520,15 @@ def chat():
     if not _RATE_LIMITER.allow(f"chat:{sid}", CHAT_RATE_LIMIT):
         return jsonify({"error": "请求过于频繁，请稍后再试"}), 429
     agent = get_agent()
+    username = (session.get("user") or {}).get("username", "")
     lock = _get_session_lock(sid)
     with lock:
         agent.trace.clear()
         try:
             reply = agent.chat(message)
-        except Exception as e:  # noqa: BLE001 - 演示环境下把异常转成可读回复
+        except Exception as e:  # noqa: BLE001 - 将异常转为可读错误响应
             return jsonify({"error": f"调用失败：{e}"}), 500
+        _persist_agent_state(sid, agent, username=username)
     sync = _sync_conversation(message, reply, agent)
     kg_id = sync.get("kg_id")
     if kg_id:   # AI 预审核：后台为回流案例生成结构化图谱草案，不阻塞对话
@@ -518,6 +553,7 @@ def chat_stream():
     if not _RATE_LIMITER.allow(f"chat:{sid}", CHAT_RATE_LIMIT):
         return jsonify({"error": "请求过于频繁，请稍后再试"}), 429
     agent = get_agent()
+    username = (session.get("user") or {}).get("username", "")
     lock = _get_session_lock(sid)
 
     def generate():
@@ -538,6 +574,7 @@ def chat_stream():
                     reply = agent.chat(message)
                     if reply:
                         yield _sse_event("token", {"type": "token", "text": reply})
+                _persist_agent_state(sid, agent, username=username)
             sync = _sync_conversation(message, reply, agent)
             kg_id = sync.get("kg_id")
             if kg_id:
@@ -565,10 +602,14 @@ def chat_stream():
 
 @app.get("/api/fsm")
 def fsm_state():
-    """当前会话的检修步骤状态机快照（页面刷新后恢复进度卡）。"""
-    agent = _peek_agent()
-    fsm = getattr(agent, "fsm", None)
-    return jsonify({"fsm": fsm.snapshot() if fsm else None})
+    """当前会话的检修步骤状态机快照（支持进程重启/容器重部署后恢复进度卡）。"""
+    state = _peek_session_state()
+    if not state:
+        return jsonify({"fsm": None})
+    fsm_data = state.get("fsm")
+    if isinstance(fsm_data, dict):
+        return jsonify({"fsm": StepFSM.from_dict(fsm_data).snapshot()})
+    return jsonify({"fsm": state.get("fsm_snapshot")})
 
 
 def _draft_worker(record_id: str):
@@ -582,11 +623,12 @@ def _draft_worker(record_id: str):
 
 @app.post("/api/reset")
 def reset():
-    """清空当前浏览器会话的对话历史，恢复初始状态（演示重跑用）。"""
+    """清空当前浏览器会话的对话历史与持久化状态，恢复初始会话。"""
     sid = _session_id()
     with _AGENTS_LOCK:
         _AGENTS.pop(sid, None)
         _SESSION_LOCKS.pop(sid, None)
+    store.delete_session_state(sid)
     return jsonify({"ok": True})
 
 
@@ -643,13 +685,10 @@ def api_sensors_proactive():
 
 @app.get("/api/history")
 def api_history():
-    """老访客刷新页面后恢复对话记录：返回当前会话的用户/助手消息文本。
-
-    新访客的会话池实例是全新的 → 历史为空 → 前端保持初始欢迎语，零记录。
-    """
-    agent = _peek_agent()
+    """恢复对话记录（支持内存缓存与 SQLite 持久化双路径）；新会话返回空列表。"""
+    state = _peek_session_state()
     msgs = []
-    for m in getattr(agent, "messages", []):
+    for m in (state or {}).get("messages", []):
         role = m.get("role")
         content = m.get("content")
         if role in ("user", "assistant") and content:
@@ -689,7 +728,7 @@ def api_kg_learning(fault_id):
 @app.post("/api/kg/learning/reset")
 @require_admin
 def api_kg_learning_reset():
-    """清空学习统计（演示复位用，需管理员）。"""
+    """清空图谱学习统计（需管理员）。"""
     data = request.get_json(silent=True) or {}
     ft = _shared_knowledge()[0]
     cleared = ft.reset_stats(data.get("fault_id"))
@@ -706,7 +745,7 @@ def workorders():
 @app.post("/api/workorders/delete")
 @require_admin
 def workorder_delete():
-    """删除指定工单（演示数据可删减，需管理员）。"""
+    """删除指定工单（需管理员）。"""
     data = request.get_json(force=True)
     wo_no = (data.get("wo_no") or "").strip()
     if not re.fullmatch(r"WO-\d{8}-\d{3}", wo_no):

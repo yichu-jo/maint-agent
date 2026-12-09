@@ -162,7 +162,7 @@ class FaultTree:
         return by_now
 
     def reset_stats(self, fault_id: str | None = None) -> int:
-        """清空学习统计（演示复位用），返回清空的诱因数量。"""
+        """清空学习统计（重置后验观测计数），返回清空的诱因数量。"""
         n = 0
         targets = [fault_id] if fault_id else list(self.faults.keys())
         for fid in targets:

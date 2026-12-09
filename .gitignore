@@ -1,6 +1,8 @@
-# 运行时状态不入库
+# 运行时状态与敏感配置不入库
 __pycache__/
 *.pyc
+.env
+*.env
 data/*.db
 data/*.db-wal
 data/*.db-shm
@@ -8,3 +10,11 @@ data/.secret_key
 data/users.db*
 data/maint.db*
 data/logs/
+data/uploads/
+data/workorders/
+data/conversation_parts.json
+data/sensor_events.json
+data/embedding_cache.json
+data/rag_ablation_result.json
+data/agent_eval_result.json
+

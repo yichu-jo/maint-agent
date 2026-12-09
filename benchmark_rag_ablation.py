@@ -18,9 +18,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from benchmark_full import B_CASES  # noqa: E402
 from rag.retriever import (  # noqa: E402
+    ApiReranker,
     BM25Retriever,
     CharNgramDenseEmbedder,
     HybridRetriever,
+    LexicalCrossReranker,
     OpenAIEmbedder,
     VectorRetriever,
 )
@@ -156,8 +158,18 @@ def _build_embedder(online: bool):
     return CharNgramDenseEmbedder(dim=2048)
 
 
+def _build_reranker(online: bool):
+    api_key = os.environ.get("RERANK_API_KEY", "").strip()
+    if online and api_key:
+        endpoint = os.environ.get("RERANK_ENDPOINT", "").strip() or "https://api.siliconflow.cn/v1/rerank"
+        model = os.environ.get("RERANK_MODEL", "").strip() or "BAAI/bge-reranker-v2-m3"
+        return ApiReranker(api_key=api_key, endpoint=endpoint, model=model)
+    return LexicalCrossReranker()
+
+
 def run_ablation(online: bool = False) -> dict:
     embedder = _build_embedder(online=online)
+    reranker = _build_reranker(online=online)
     vec = VectorRetriever(embedder=embedder, use_intent_routing=False)
     bm25_3layer = BM25Retriever(use_title_boost=True, use_intent_routing=True, use_synonyms=True)
 
@@ -167,6 +179,7 @@ def run_ablation(online: bool = False) -> dict:
         ("bm25_3layer", "BM25 + 三层规则增强", bm25_3layer),
         ("dense_vector", f"纯稠密向量 ({embedder.name})", vec),
         ("hybrid_rrf", "Hybrid (BM25三层 + 向量 RRF)", HybridRetriever(bm25=bm25_3layer, vector=vec, rrf_k=60)),
+        ("hybrid_rerank", f"Hybrid + 两阶段精排 ({reranker.name})", HybridRetriever(bm25=bm25_3layer, vector=vec, rrf_k=60, reranker=reranker)),
     ]
     results = []
     for key, label, ret in configs:
@@ -180,6 +193,7 @@ def run_ablation(online: bool = False) -> dict:
         "standard_cases": len(STANDARD_CASES),
         "hard_cases": len(HARD_CASES),
         "embedder": embedder.name,
+        "reranker": reranker.name,
         "results": results,
     }
 

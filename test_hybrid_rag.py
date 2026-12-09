@@ -14,9 +14,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 import benchmark_rag_ablation as ablation  # noqa: E402
 from rag.retriever import (  # noqa: E402
     CORPUS_DIR,
+    ApiReranker,
     BM25Retriever,
     CharNgramDenseEmbedder,
     HybridRetriever,
+    LexicalCrossReranker,
     OpenAIEmbedder,
     VectorRetriever,
 )
@@ -153,6 +155,53 @@ class HybridRrfTests(unittest.TestCase):
             hr_local = HybridRetriever.from_env()
             self.assertEqual(hr_local.status()["mode"], "hybrid")
             self.assertEqual(hr_local.status()["embedder"], "local-subword-dense-2048")
+            self.assertEqual(hr_local.status()["reranker"], "cross-feature-v1")
+
+
+class RerankerTests(unittest.TestCase):
+    def test_lexical_cross_reranker_promotes_exact_code_and_section_title(self):
+        reranker = LexicalCrossReranker()
+        cands = [
+            {"doc": "manual_alarm_codes.txt", "text": "【通用安全】断电注意安全，报了故障先看总开关。", "score": 0.025, "bm25_score": 4.0, "vec_score": 0.5, "sources": ["bm25", "vector"]},
+            {"doc": "manual_alarm_codes.txt", "text": "【431 伺服过载报警】\n现象：报 431 报警，伺服电机过载不转。\n步骤：先查接线端子。", "score": 0.018, "bm25_score": 11.0, "vec_score": 0.0, "sources": ["bm25"]},
+        ]
+        out = reranker.rerank("431 伺服过载报警怎么查", cands, top_k=2)
+        self.assertEqual(len(out), 2)
+        self.assertIn("431 伺服过载报警", out[0]["text"])
+        self.assertIn("coarse_score", out[0])
+
+    def test_api_reranker_parses_results_and_falls_back_on_error(self):
+        cands = [
+            {"doc": "a.txt", "text": "无关段落，随便写点内容。", "score": 0.02, "bm25_score": 1.0, "vec_score": 0.1, "sources": ["bm25"]},
+            {"doc": "b.txt", "text": "【506 润滑压力异常】润滑油液位过低会导致 506 报警。", "score": 0.019, "bm25_score": 9.0, "vec_score": 0.2, "sources": ["bm25"]},
+        ]
+
+        class FakeResp:
+            def __init__(self, payload: bytes):
+                self._payload = payload
+
+            def read(self):
+                return self._payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        rr = ApiReranker(api_key="rerank-test", model="BAAI/bge-reranker-v2-m3")
+        ok_body = b'{"results":[{"index":1,"relevance_score":0.94},{"index":0,"relevance_score":0.12}]}'
+        with patch("rag.retriever.urllib.request.urlopen", return_value=FakeResp(ok_body)):
+            ranked = rr.rerank("506 润滑异常", cands, top_k=2)
+        self.assertEqual(ranked[0]["doc"], "b.txt")
+        self.assertAlmostEqual(ranked[0]["score"], 0.94, places=3)
+        self.assertFalse(rr._degraded)
+
+        # 网络超时时平滑降级为 LexicalCrossReranker，不阻断检索链路
+        with patch("rag.retriever.urllib.request.urlopen", side_effect=OSError("network down")):
+            degraded = rr.rerank("506 润滑异常", cands, top_k=2)
+        self.assertTrue(rr._degraded)
+        self.assertEqual(degraded[0]["doc"], "b.txt")
 
 
 class RagApiTests(unittest.TestCase):
@@ -206,6 +255,11 @@ class AblationSuiteSanityTests(unittest.TestCase):
         self.assertGreater(by_cfg["bm25_3layer"]["all"]["mrr_at_3"], by_cfg["raw_bm25"]["all"]["mrr_at_3"])
         self.assertGreater(by_cfg["hybrid_rrf"]["all"]["recall_at_1"], by_cfg["raw_bm25"]["all"]["recall_at_1"])
         self.assertGreater(by_cfg["hybrid_rrf"]["all"]["mrr_at_3"], by_cfg["raw_bm25"]["all"]["mrr_at_3"])
+        self.assertIn("hybrid_rerank", by_cfg)
+        self.assertGreater(by_cfg["hybrid_rerank"]["all"]["recall_at_1"], by_cfg["hybrid_rrf"]["all"]["recall_at_1"])
+        self.assertGreater(by_cfg["hybrid_rerank"]["hard"]["recall_at_1"], by_cfg["bm25_3layer"]["hard"]["recall_at_1"])
+        self.assertGreater(by_cfg["hybrid_rerank"]["hard"]["mrr_at_3"], by_cfg["bm25_3layer"]["hard"]["mrr_at_3"])
+        self.assertEqual(by_cfg["hybrid_rerank"]["all"]["anchor_at_3"], 100.0)
 
 
 if __name__ == "__main__":

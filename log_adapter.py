@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""CNC 日志采集适配层（演示版）。
+"""CNC 日志采集适配层（仿真源 / 采集卡通用接入骨架）。
 
-真实采集卡需要按机床厂家协议对接硬件，本层先把"日志流接入"的软件链路完整跑通：
-  仿真日志流 -> 监控器滚动解析 -> 报警码匹配故障树 -> 自动推送排查链路 + 生成工单。
-区域赛阶段接入真实采集卡时，仅需替换 stream 来源，monitor 与业务逻辑零改动。
+真实采集卡可按机床厂家协议对接硬件，本层先把"日志流接入"的软件链路完整跑通：
+  日志流 -> 监控器滚动解析 -> 报警码匹配故障树 -> 自动推送排查链路 + 生成工单。
+接入真实工业采集卡时，仅需替换 stream 来源，monitor 与业务逻辑零改动。
 
 用法：
     python log_adapter.py demo     # 单终端演示：后台模拟日志流 + 前台监控告警
@@ -25,7 +25,7 @@ from tools import dispatch  # noqa: E402
 LOG_DIR = Path(__file__).parent / "data" / "cnc_log"
 LOG_FILE = LOG_DIR / "vmc850_stream.log"
 
-# 仿真日志模板（演示数据）：正常心跳 + 偶发报警
+# 仿真日志模板（测试数据）：正常心跳 + 偶发报警
 HEARTBEATS = [
     "{ts} VMC850 | X{pos:.3f} Y{pos2:.3f} | 主轴 {rpm} rpm | 状态:运行",
     "{ts} VMC850 | 润滑压力 {p:.1f} MPa | 冷却液 {c:.0f}% | 状态:运行",
@@ -110,7 +110,7 @@ def demo(duration: float = 20.0):
     """单终端演示：线程模拟日志流，主线程监控告警，约 20 秒自动结束。"""
     stop = threading.Event()
     t = threading.Thread(target=stream_loop, kwargs={"stop": stop}, daemon=True)
-    print(f"== Maint-Agent 采集日志适配层演示（仿真数据流，真实采集卡区域赛接入） ==")
+    print("== Maint-Agent 采集日志适配层（仿真数据流，支持平滑接入真实采集卡） ==")
     t.start()
     threading.Timer(duration, stop.set).start()
     try:
