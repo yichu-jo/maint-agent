@@ -11,7 +11,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from fsm import StepFSM, build_from_cause
+from fsm import StepFSM, build_from_cause, detect_jump_or_skip_intent
 from kg.graph import FaultTree
 from rag.retriever import BM25Retriever
 from tools import TOOLS_SCHEMA, dispatch
@@ -27,6 +27,7 @@ DOC_LABELS = {
     "maintenance_general.txt": "通用保养规范",
     "repair_history.txt": "维修案例",
     "repair_history_ext.txt": "维修案例（扩展）",
+    "reflow_cases.txt": "回流案例",
 }
 _CITE_MAX = 8          # 单轮回复最多带 8 条来源，防止刷屏
 _CITE_EXCERPT = 220    # 点击来源时展示的原文摘录长度
@@ -227,6 +228,7 @@ class MaintAgent:
 
     def _start_checklist(self, fault_id: str, cause_id: str = "") -> str:
         # 幂等防护：排查中途重复调用不得重建清单（否则进度归零，破坏防跳步约束）
+        # 信息隐藏：仅向 LLM 暴露当前这一步，不把后续步骤透传给上下文，从架构上杜绝模型泄步
         if (self.fsm and self.fsm.state == "in_progress"
                 and self.fsm.fault_id == fault_id
                 and (not cause_id or cause_id == self.fsm.cause_id)):
@@ -235,9 +237,10 @@ class MaintAgent:
             return json_dumps({
                 "ok": True, "already_active": True, "total": self.fsm.total,
                 "progress": snap["progress"],
-                "steps": [f"第 {s['no']} 步：{s['text']}" for s in snap["steps"]],
                 "current": f"第 {cur['no']} 步：{cur['text']}" if cur else "",
-                "hint": "清单已存在且进行中，不要重建；直接用 confirm_step / skip_step 推进。",
+                "risk": cur["risk"] if cur else "",
+                "high_risk": bool(cur["high_risk"]) if cur else False,
+                "hint": "防跳步模式仅下发当前步骤，须完成并调用 confirm_step 后解锁下一步。",
             })
         causes = self.kg.ranked_causes(fault_id)
         if not causes:
@@ -254,11 +257,11 @@ class MaintAgent:
         return json_dumps({
             "ok": True,
             "total": self.fsm.total,
-            "steps": [f"第 {s['no']} 步：{s['text']}" + (f"（高危：{s['risk']}）" if s["risk"] else "")
-                      for s in self.fsm.steps],
+            "progress": self.fsm.progress(),
             "current": f"第 {cur['no']} 步：{cur['text']}",
             "risk": cur["risk"],
-            "hint": "一次只指引当前这一步；师傅反馈后调用 confirm_step / skip_step 推进状态机。",
+            "high_risk": bool(cur["high_risk"]),
+            "hint": "防跳步模式仅下发当前步骤，须完成并调用 confirm_step 后解锁下一步。",
         })
 
     @staticmethod
@@ -456,12 +459,32 @@ class MaintAgent:
             result = dispatch(name, args)
         return args, result
 
+    def _pre_guard_fsm(self, user_input: str) -> str | None:
+        """外层强护栏：进入 LLM 前先行拦截跳步/高危跳过意图，零 LLM 调用直接阻断。"""
+        pre_block = detect_jump_or_skip_intent(user_input, self.fsm)
+        if not pre_block or pre_block.get("ok"):
+            return None
+        if pre_block.get("kind") not in ("skip_blocked", "high_risk_blocked"):
+            return None
+        self.fsm_alert = pre_block["message"]
+        self.trace.append(f"fsm_guard({pre_block['kind']})")
+        cur = self.fsm.current() if self.fsm else None
+        if cur:
+            self.step = {"current_step": cur["text"], "risk_reminder": cur["risk"] or "无"}
+        self.fsm_snapshot = self.fsm.snapshot() if self.fsm else None
+        reply = f"🛑 【安全拦截】{pre_block['message']}"
+        self.messages.append({"role": "assistant", "content": reply})
+        return reply
+
     def chat(self, user_input: str, max_rounds: int = 8) -> str:
         self.citations = []
         self._cite_keys = set()
         self.step = None
         self.fsm_alert = None
         self.messages.append({"role": "user", "content": user_input})
+        guarded = self._pre_guard_fsm(user_input)
+        if guarded is not None:
+            return guarded
         for _ in range(max_rounds):
             self._trim_messages()
             resp = self._call_llm(stream=False)
@@ -496,6 +519,13 @@ class MaintAgent:
         t0 = time.perf_counter()
         ttft_ms: int | None = None
         self.messages.append({"role": "user", "content": user_input})
+        guarded = self._pre_guard_fsm(user_input)
+        if guarded is not None:
+            ttft_ms = int((time.perf_counter() - t0) * 1000)
+            yield {"type": "fsm_alert", "message": self.fsm_alert}
+            yield {"type": "token", "text": guarded}
+            yield {"type": "done", "reply": guarded, "ttft_ms": ttft_ms, "rounds": 0}
+            return
 
         for round_idx in range(1, max_rounds + 1):
             self._trim_messages()

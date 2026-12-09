@@ -19,6 +19,7 @@ WORKORDER_DIR = DATA_DIR / "workorders"
 REPAIR_LOG_JSON = DATA_DIR / "repair_log.json"
 PARTS_JSON = DATA_DIR / "parts_inventory.json"
 CONV_PARTS_JSON = DATA_DIR / "conversation_parts.json"
+PENDING_REVIEW_JSONL = DATA_DIR / "pending_kg_review.jsonl"
 
 _lock = threading.Lock()
 _conn: sqlite3.Connection | None = None
@@ -39,7 +40,14 @@ def _connect() -> sqlite3.Connection:
             pid TEXT PRIMARY KEY, data TEXT NOT NULL)""")
         _conn.execute("""CREATE TABLE IF NOT EXISTS conv_parts (
             cid TEXT PRIMARY KEY, ctime TEXT, data TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS kg_snapshots (
+            version TEXT PRIMARY KEY, created_at TEXT NOT NULL, action TEXT NOT NULL, data TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS pending_reviews (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, record_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)""")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS rag_dynamic_docs (
+            doc_id TEXT PRIMARY KEY, doc_name TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)""")
         _conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        _conn.execute("CREATE TABLE IF NOT EXISTS ext_meta (key TEXT PRIMARY KEY, value TEXT)")
         _conn.commit()
         _migrate_legacy()
     return _conn
@@ -105,6 +113,7 @@ def _migrate_legacy():
     _migrate_once("legacy_repairs", import_repairs)
     _migrate_once("legacy_parts", import_parts)
     _migrate_once("legacy_conv_parts", import_conv_parts)
+    _ensure_pending_migrated(_conn)
 
 
 # ---------- 工单 ----------
@@ -187,11 +196,143 @@ def delete_conv_part(pid: str) -> bool:
     return cur.rowcount > 0
 
 
+# ---------- 图谱版本快照 ----------
+
+def save_kg_snapshot(version: str, data: dict, action: str = "", keep: int = 20) -> None:
+    """保存指定版本的完整图谱快照，并仅保留最新 keep 份。"""
+    import time
+    ts = time.strftime("%Y-%m-%d %H:%M:%S")
+    payload = json.dumps(data, ensure_ascii=False)
+    with _lock:
+        conn = _connect()
+        conn.execute(
+            "INSERT OR REPLACE INTO kg_snapshots(version, created_at, action, data) VALUES(?,?,?,?)",
+            (str(version), ts, action or "", payload),
+        )
+        rows = conn.execute(
+            "SELECT version FROM kg_snapshots ORDER BY rowid DESC"
+        ).fetchall()
+        if len(rows) > keep:
+            stale = [(r[0],) for r in rows[keep:]]
+            conn.executemany("DELETE FROM kg_snapshots WHERE version = ?", stale)
+        conn.commit()
+
+
+def list_kg_snapshots() -> list[dict]:
+    """按创建时间/写入顺序倒序返回可用的图谱版本快照元数据。"""
+    with _lock:
+        rows = _connect().execute(
+            "SELECT version, created_at, action FROM kg_snapshots ORDER BY rowid DESC"
+        ).fetchall()
+    return [{"version": r[0], "created_at": r[1], "action": r[2]} for r in rows]
+
+
+def get_kg_snapshot(version: str) -> dict | None:
+    """按版本号读取完整图谱快照。"""
+    with _lock:
+        row = _connect().execute(
+            "SELECT data FROM kg_snapshots WHERE version = ?", (str(version),)
+        ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+# ---------- 知识回流待审核队列 ----------
+
+def _ensure_pending_migrated(conn: sqlite3.Connection) -> None:
+    """懒迁移旧 pending_kg_review.jsonl（状态标记在 ext_meta，不干扰 meta 表计数）。"""
+    if conn.execute("SELECT 1 FROM ext_meta WHERE key = 'legacy_pending_reviews'").fetchone():
+        return
+    if PENDING_REVIEW_JSONL.exists():
+        try:
+            for line in PENDING_REVIEW_JSONL.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    it = json.loads(line)
+                    rid = it.get("record_id")
+                    if rid:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO pending_reviews(record_id, data) VALUES(?,?)",
+                            (rid, json.dumps(it, ensure_ascii=False)),
+                        )
+                except Exception:  # noqa: BLE001
+                    continue
+        except Exception:  # noqa: BLE001
+            pass
+    conn.execute("INSERT OR IGNORE INTO ext_meta(key, value) VALUES('legacy_pending_reviews', 'done')")
+    conn.commit()
+
+
+def list_pending_reviews() -> list[dict]:
+    with _lock:
+        rows = _connect().execute("SELECT data FROM pending_reviews ORDER BY seq ASC").fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+def add_pending_review(item: dict) -> bool:
+    """按 record_id 去重写入待审核队列；返回是否新写入。"""
+    rid = item.get("record_id")
+    if not rid:
+        return False
+    with _lock:
+        conn = _connect()
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO pending_reviews(record_id, data) VALUES(?,?)",
+            (rid, json.dumps(item, ensure_ascii=False)),
+        )
+        conn.commit()
+    return cur.rowcount > 0
+
+
+def replace_pending_reviews(items: list[dict]) -> None:
+    """单事务原子替换整个待审核队列。"""
+    with _lock:
+        conn = _connect()
+        conn.execute("DELETE FROM pending_reviews")
+        for it in items:
+            rid = it.get("record_id")
+            if rid:
+                conn.execute(
+                    "INSERT OR REPLACE INTO pending_reviews(record_id, data) VALUES(?,?)",
+                    (rid, json.dumps(it, ensure_ascii=False)),
+                )
+        conn.commit()
+
+
+def delete_pending_review(record_id: str) -> bool:
+    with _lock:
+        cur = _connect().execute("DELETE FROM pending_reviews WHERE record_id = ?", (record_id,))
+        _conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------- RAG 动态案例语料 ----------
+
+def add_rag_doc(doc_id: str, doc_name: str, text: str) -> None:
+    import time
+    ts = time.strftime("%Y-%m-%d %H:%M:%S")
+    with _lock:
+        _connect().execute(
+            "INSERT OR REPLACE INTO rag_dynamic_docs(doc_id, doc_name, text, created_at) VALUES(?,?,?,?)",
+            (str(doc_id), str(doc_name), str(text), ts),
+        )
+        _conn.commit()
+
+
+def list_rag_docs() -> list[dict]:
+    with _lock:
+        rows = _connect().execute(
+            "SELECT doc_id, doc_name, text, created_at FROM rag_dynamic_docs ORDER BY rowid ASC"
+        ).fetchall()
+    return [{"doc_id": r[0], "doc_name": r[1], "text": r[2], "created_at": r[3]} for r in rows]
+
+
 def reset_for_test():
     """测试用：清库（含 meta，回到未迁移状态）。"""
     global _conn
     with _lock:
         _connect()   # 先建表（可能触发迁移），再清空
-        for t in ("workorders", "repair_records", "parts", "conv_parts", "meta"):
+        for t in ("workorders", "repair_records", "parts", "conv_parts",
+                  "kg_snapshots", "pending_reviews", "rag_dynamic_docs", "meta", "ext_meta"):
             _conn.execute(f"DELETE FROM {t}")
         _conn.commit()

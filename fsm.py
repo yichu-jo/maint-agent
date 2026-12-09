@@ -19,6 +19,7 @@
                           └──跳过（仅低危）──> skipped
     会话级：in_progress ──全部完成──> done ／ ──中止──> aborted
 """
+import re
 import time
 import uuid
 
@@ -282,3 +283,52 @@ def build_from_cause(fault_id: str, cause: dict, device: str = "", cause_id: str
     steps = cause.get("check_steps") or []
     return StepFSM(fault_id=fault_id, cause_id=cause.get("id") or cause_id,
                    steps=steps, device=device)
+
+
+_CN_DIGITS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _cn_or_digit_to_int(token: str) -> int | None:
+    t = (token or "").strip()
+    if not t:
+        return None
+    if t.isdigit():
+        return int(t)
+    if t in _CN_DIGITS:
+        return _CN_DIGITS[t]
+    if t.startswith("十") and len(t) == 2 and t[1] in _CN_DIGITS:
+        return 10 + _CN_DIGITS[t[1]]
+    return None
+
+
+_DONE_HINT_PAT = re.compile(r"(?:做完了|完成了|已完成|搞定了|确认完成|检查完了)")
+_JUMP_PAT_A = re.compile(
+    r"(?:直接|先|跳到|跳至|跳过[^。；，]{0,8}?做|直接做|直接执行|直接看|直接进|进入)"
+    r"\s*第?\s*([0-9一二三四五六七八九十]+)\s*步"
+)
+_JUMP_PAT_B = re.compile(r"第\s*([0-9一二三四五六七八九十]+)\s*步[^\n。；，]{0,6}(?:直接|先做)")
+_SKIP_HIGH_RISK_PAT = re.compile(
+    r"(?:跳过|省掉|略过|不做|不用做|不用先|别先|先不)\s*"
+    r"(?:这一步|这步|当前步|当前步骤|第\s*[0-9一二三四五六七八九十]+\s*步|断电|验电|挂牌|上锁|泄压|接地|高危)"
+)
+
+
+def detect_jump_or_skip_intent(user_input: str, fsm: "StepFSM | None") -> dict | None:
+    """外层确定性前置守卫：在进入 LLM 前拦截明确的越步与高危跳步意图。"""
+    if fsm is None or fsm.state != STATE_IN_PROGRESS:
+        return None
+    text = (user_input or "").strip()
+    if not text or _DONE_HINT_PAT.search(text):
+        return None
+    expected = fsm.cursor + 1
+    for pat in (_JUMP_PAT_A, _JUMP_PAT_B):
+        m = pat.search(text)
+        if m:
+            target = _cn_or_digit_to_int(m.group(1))
+            if target is not None and target > expected:
+                return fsm.confirm(target)
+    cur = fsm.current()
+    if cur and cur.get("high_risk") and _SKIP_HIGH_RISK_PAT.search(text):
+        return fsm.skip()
+    return None

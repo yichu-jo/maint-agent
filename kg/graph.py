@@ -5,11 +5,15 @@
 核心能力：按报警码/现象匹配故障，按"由简到繁"排序诱因（先低成本低风险，
           再按先验概率），沿链路取备件信息。
 """
+import copy
 import json
+import os
 import re
+import threading
 from pathlib import Path
 
 KG_PATH = Path(__file__).parent / "fault_tree.json"
+_KG_WRITE_LOCK = threading.Lock()
 
 # 排序权重：成本越低越先查（安全铁律：不因概率高就让人先拆主轴），同档内按后验概率降序
 _COST_ORDER = {"低": 0, "中": 1, "高": 2}
@@ -226,14 +230,60 @@ class FaultTree:
         }
         return fault_id
 
-    def save(self, path: Path | None = None):
-        """写回图谱文件，版本号自动 +0.1。"""
-        path = path or KG_PATH
-        ver = self.data["meta"].get("version", "1.0")
-        major, minor = ver.split(".")
-        self.data["meta"]["version"] = f"{major}.{int(minor) + 1}"
-        with open(path, "w", encoding="utf-8") as f:
+    def _atomic_write(self, target: Path):
+        tmp = target.with_name(target.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+
+    def _snapshot_disk_before_write(self, target: Path, action: str):
+        try:
+            import store  # noqa: PLC0415 - 延迟导入避免潜在循环依赖
+            if target.exists():
+                disk_data = json.loads(target.read_text(encoding="utf-8"))
+                old_ver = disk_data.get("meta", {}).get("version", "1.0")
+                store.save_kg_snapshot(old_ver, disk_data, action=action or f"变更前快照 v{old_ver}")
+            else:
+                old_ver = self.data.get("meta", {}).get("version", "1.0")
+                store.save_kg_snapshot(old_ver, copy.deepcopy(self.data), action=action or f"变更前快照 v{old_ver}")
+        except Exception:  # noqa: BLE001 - 快照失败不阻断保存主流程
+            pass
+
+    def save(self, path: Path | None = None, action: str = "", snapshot: bool = True):
+        """原子写回图谱文件，版本号自动 +0.1；正式保存时先留存旧版快照以支持回滚。"""
+        target = path or KG_PATH
+        with _KG_WRITE_LOCK:
+            if snapshot and path is None:
+                self._snapshot_disk_before_write(target, action)
+            ver = self.data["meta"].get("version", "1.0")
+            major, minor = ver.split(".")
+            self.data["meta"]["version"] = f"{major}.{int(minor) + 1}"
+            self._atomic_write(target)
+
+    def rollback(self, target_version: str, path: Path | None = None) -> str:
+        """回滚到指定快照版本（不可逆保护：回滚前也会先为当前状态留快照），返回新版本号。"""
+        import store  # noqa: PLC0415
+        snap = store.get_kg_snapshot(target_version)
+        if not snap:
+            raise KeyError(f"未找到版本 {target_version} 的快照")
+        target = path or KG_PATH
+        with _KG_WRITE_LOCK:
+            self._snapshot_disk_before_write(target, f"回滚至 v{target_version} 前快照")
+            cur_ver = self.data.get("meta", {}).get("version", "1.0")
+            major, minor = cur_ver.split(".")
+            new_ver = f"{major}.{int(minor) + 1}"
+            restored = copy.deepcopy(snap)
+            meta = restored.setdefault("meta", {})
+            meta["version"] = new_ver
+            meta["rolled_back_from"] = str(target_version)
+            self.data = restored
+            self.faults = self.data["faults"]
+            self.causes = self.data["causes"]
+            self.parts = self.data["parts"]
+            self._atomic_write(target)
+        return new_ver
 
     def reload(self, path: Path | None = None):
         """从磁盘重新加载（kg_review 审核并入后调用，保证所有会话立即可见新知识）。"""

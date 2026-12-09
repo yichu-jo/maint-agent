@@ -72,12 +72,12 @@ def log_repair(device: str, fault_desc: str, root_cause: str,
         "downtime_minutes": downtime_minutes,
     })
 
-    with open(PENDING_REVIEW, "a", encoding="utf-8") as f:
-        f.write(json.dumps({
-            "record_id": rid, "device": device, "fault": fault_desc,
-            "root_cause": root_cause, "action": action_taken,
-            "status": "待人工审核后并入故障树图谱",
-        }, ensure_ascii=False) + "\n")
+    import kg_review  # noqa: PLC0415 - 统一通过 SQLite 回流队列入口写入（消除去重与竞态隐患）
+    kg_review.enqueue_review({
+        "record_id": rid, "device": device, "fault": fault_desc,
+        "root_cause": root_cause, "action": action_taken,
+        "status": kg_review.STATUS_PENDING,
+    })
     return f"维修记录已入库：{rid}；该案例已加入知识图谱待审核队列，供管理员确认后沉淀为图谱知识。"
 
 

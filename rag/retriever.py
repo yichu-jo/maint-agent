@@ -5,8 +5,9 @@
 作为知识图谱之外细节信息的补充引擎。
 中文分词采用字符二元组（bigram），对维修领域短查询足够有效。
 """
-from pathlib import Path
+import threading
 from math import log
+from pathlib import Path
 
 CORPUS_DIR = Path(__file__).parent / "corpus"
 CHUNK_SIZE = 220          # 每块约 220 字
@@ -23,7 +24,7 @@ INTENT_BOOST = 2.5   # 命中意图的文档得分加成系数（在评测集上
 
 def _doc_type(name: str) -> str:
     """语料文件名 → 文档类型。"""
-    if "history" in name:
+    if "history" in name or "reflow" in name:
         return "history"
     if "maintenance" in name or "maint" in name:
         return "maint"
@@ -63,52 +64,91 @@ def _chunk_text(text: str, size: int = CHUNK_SIZE) -> list[str]:
 
 class BM25Retriever:
     def __init__(self, corpus_dir: Path = CORPUS_DIR):
+        self.corpus_dir = corpus_dir
+        self._lock = threading.RLock()
         self.chunks: list[dict] = []   # {"doc": 文件名, "text": 块内容, "tf": 词频, "len": 长度}
+        self.idf: dict[str, float] = {}
         self._build(corpus_dir)
 
-    def _build(self, corpus_dir: Path):
-        for path in sorted(corpus_dir.glob("*.txt")):
-            text = path.read_text(encoding="utf-8")
-            # 按小节聚合后切块，保持语义完整
-            for chunk in _chunk_text(text):
-                chunk = chunk.strip()
-                if len(chunk) < 30:
-                    continue
-                tokens = _bigrams(chunk)
-                tf: dict[str, int] = {}
-                for t in tokens:
-                    tf[t] = tf.get(t, 0) + 1
-                # 小节标题是强判别特征：【标题】词额外加权，避免跨小节词汇串扰
-                heads = "".join(ln for ln in chunk.splitlines() if ln.strip().startswith("【"))
-                if heads:
-                    for t in _bigrams(heads):
-                        tf[t] = tf.get(t, 0) + 2
-                self.chunks.append(
-                    {"doc": path.name, "text": chunk, "tf": tf, "len": len(tokens)}
-                )
-        # 计算 IDF
-        n_docs = len(self.chunks)
+    def _chunk_entries(self, doc_name: str, text: str) -> list[dict]:
+        entries: list[dict] = []
+        for chunk in _chunk_text(text):
+            chunk = chunk.strip()
+            if len(chunk) < 30:
+                continue
+            tokens = _bigrams(chunk)
+            tf: dict[str, int] = {}
+            for t in tokens:
+                tf[t] = tf.get(t, 0) + 1
+            # 小节标题是强判别特征：【标题】词额外加权，避免跨小节词汇串扰
+            heads = "".join(ln for ln in chunk.splitlines() if ln.strip().startswith("【"))
+            if heads:
+                for t in _bigrams(heads):
+                    tf[t] = tf.get(t, 0) + 2
+            entries.append({"doc": doc_name, "text": chunk, "tf": tf, "len": len(tokens)})
+        return entries
+
+    def _recompute_idf(self, chunks: list[dict]) -> dict[str, float]:
+        n_docs = len(chunks)
         df: dict[str, int] = {}
-        for c in self.chunks:
+        for c in chunks:
             for term in c["tf"]:
                 df[term] = df.get(term, 0) + 1
-        self.idf = {t: log((n_docs - d + 0.5) / (d + 0.5) + 1) for t, d in df.items()}
+        return {t: log((n_docs - d + 0.5) / (d + 0.5) + 1) for t, d in df.items()}
+
+    def _build(self, corpus_dir: Path):
+        chunks: list[dict] = []
+        for path in sorted(corpus_dir.glob("*.txt")):
+            text = path.read_text(encoding="utf-8")
+            chunks.extend(self._chunk_entries(path.name, text))
+        # 同步加载知识回流动态语料（store 不可用或独立单测时安全降级）
+        try:
+            import store  # noqa: PLC0415
+            for rec in store.list_rag_docs():
+                chunks.extend(self._chunk_entries(rec["doc_name"], rec["text"]))
+        except Exception:  # noqa: BLE001
+            pass
+        idf = self._recompute_idf(chunks)
+        with self._lock:
+            self.chunks = chunks
+            self.idf = idf
+
+    def reload(self, corpus_dir: Path | None = None) -> int:
+        """热重载静态语料与动态回流语料，返回当前索引块数。"""
+        target = corpus_dir or self.corpus_dir
+        self._build(target)
+        with self._lock:
+            return len(self.chunks)
+
+    def add_document(self, doc_name: str, text: str) -> int:
+        """内存增量追加文档块并重算 IDF，返回新增块数。"""
+        added = self._chunk_entries(doc_name, text)
+        if not added:
+            return 0
+        with self._lock:
+            new_chunks = list(self.chunks) + added
+            self.chunks = new_chunks
+            self.idf = self._recompute_idf(new_chunks)
+        return len(added)
 
     def search(self, query: str, top_k: int = 3) -> list[dict]:
         q_terms = set(_bigrams(query))
         if not q_terms:
             return []
+        with self._lock:
+            chunks = list(self.chunks)
+            idf = dict(self.idf)
         # 文档类型意图路由：查询里的"那次/维修记录/点检标准"等词指向特定文档类型，
         # 命中意图的文档得分加成（单一意图词只应把对应类型排到前面）
         intents = {t for t, ws in _DOC_TYPE_INTENTS if any(w in query for w in ws)}
-        avg_len = sum(c["len"] for c in self.chunks) / max(len(self.chunks), 1)
+        avg_len = sum(c["len"] for c in chunks) / max(len(chunks), 1)
         scored = []
-        for c in self.chunks:
+        for c in chunks:
             score = 0.0
             for term in q_terms:
                 if term not in c["tf"]:
                     continue
-                score += self.idf.get(term, 0) * c["tf"][term] * (K1 + 1) / (
+                score += idf.get(term, 0) * c["tf"][term] * (K1 + 1) / (
                     c["tf"][term] + K1 * (1 - B + B * c["len"] / avg_len)
                 )
             if score > 0:

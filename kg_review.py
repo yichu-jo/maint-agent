@@ -21,12 +21,14 @@ from time import time
 sys.path.insert(0, str(Path(__file__).parent))
 
 from kg.graph import FaultTree  # noqa: E402
+import store  # noqa: E402
 from tools import PENDING_REVIEW  # noqa: E402
 
 VERSIONS_FILE = PENDING_REVIEW.parent / "kg_versions.json"   # 版本日志，与图谱管理页共用
 
 STATUS_PENDING = "待人工审核后并入故障树图谱"
 STATUS_MERGED = "已审核通过并入图谱"
+STATUS_REINFORCED = "已复现强化贝叶斯后验（未重复建节点）"
 STATUS_DRAFTING = "AI 正在抽取图谱草案，待人工审核后并入故障树图谱"
 STATUS_DRAFT_FAILED = "AI 草案生成失败，待人工审核后并入故障树图谱"
 
@@ -50,19 +52,23 @@ def _is_stale(it: dict) -> bool:
 
 
 def _read_queue() -> list[dict]:
-    if not PENDING_REVIEW.exists():
-        return []
-    items = []
-    for line in PENDING_REVIEW.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            items.append(json.loads(line))
-    return items
+    return store.list_pending_reviews()
 
 
 def _write_queue(items: list[dict]):
-    with open(PENDING_REVIEW, "w", encoding="utf-8") as f:
-        for it in items:
-            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+    store.replace_pending_reviews(items)
+
+
+def enqueue_review(item: dict) -> bool:
+    """线程安全入队（SQLite 事务 + record_id 去重）。"""
+    with _QUEUE_LOCK:
+        return store.add_pending_review(item)
+
+
+def delete_review(record_id: str) -> bool:
+    """线程安全删除队列记录。"""
+    with _QUEUE_LOCK:
+        return store.delete_pending_review(record_id)
 
 
 def list_pending() -> str:
@@ -193,12 +199,12 @@ def build_draft(record: dict, parsed: dict | None = None) -> dict:
     return d
 
 
-def ensure_draft(record_id: str, force: bool = False) -> dict | None:
+def ensure_draft(record_id: str, force: bool = False, auto_reinforce: bool = False) -> dict | None:
     """为回流案例生成 AI 草案（已有草案且非强制时直接返回）。失败置失败状态，不抛出。"""
     with _QUEUE_LOCK:
         items = _read_queue()
         target = next((it for it in items if it["record_id"] == record_id), None)
-        if target is None or target.get("status") == STATUS_MERGED:
+        if target is None or target.get("status") in (STATUS_MERGED, STATUS_REINFORCED):
             return target
         if target.get("draft") and not force:
             return target
@@ -241,17 +247,29 @@ def ensure_draft(record_id: str, force: bool = False) -> dict | None:
                 _stamp(it)
         _write_queue(items)
 
-    # AI 自动入库：高置信度且与图谱无冲突 → 直接并入；有冲突或中低置信 → 转人工审核
+    # AI 自动入库：高置信度且无冲突 → 直接并入；精确复现且开启 auto_reinforce → 强化贝叶斯；其余冲突或中低置信转人工
     if draft.get("confidence") == AUTO_MERGE_CONF:
-        conflict = _check_conflict(FaultTree(), draft)
-        if conflict:
+        detail = _find_conflict_detail(FaultTree(), draft)
+        if detail:
             with _QUEUE_LOCK:
                 items = _read_queue()
                 for it in items:
                     if it["record_id"] == record_id:
-                        it["auto_note"] = conflict
+                        it["auto_note"] = detail["message"]
+                        if detail.get("kind") == "exact_cause":
+                            it["matched_fault_id"] = detail["fault_id"]
+                            it["matched_cause_id"] = detail["cause_id"]
                         _stamp(it)
                 _write_queue(items)
+            if auto_reinforce and detail.get("kind") == "exact_cause":
+                reinforce(record_id, detail["fault_id"], detail["cause_id"], auto=True)
+                with _QUEUE_LOCK:
+                    items = _read_queue()
+                    for it in items:
+                        if it["record_id"] == record_id:
+                            it["auto_reinforced"] = True
+                            _stamp(it)
+                    _write_queue(items)
         else:
             approve(record_id, auto=True)
             with _QUEUE_LOCK:
@@ -286,22 +304,84 @@ def _norm_name(s: str) -> str:
     return (s or "").replace(" ", "").strip()
 
 
-def _check_conflict(kg: FaultTree, draft: dict) -> str | None:
-    """轻量一致性校验：图谱中已存在同名故障/诱因视为疑似重复，返回冲突描述（无冲突返回 None）。"""
+def _bigram_jaccard(a: str, b: str) -> float:
+    """中文诱因名称字符二元组相似度，用于检测高度相似但措辞略异的重复诱因。"""
+    na, nb = _norm_name(a), _norm_name(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    if len(na) < 2 or len(nb) < 2:
+        return 0.0
+    sa = {na[i:i + 2] for i in range(len(na) - 1)}
+    sb = {nb[i:i + 2] for i in range(len(nb) - 1)}
+    return len(sa & sb) / max(len(sa | sb), 1)
+
+
+def _find_conflict_detail(kg: FaultTree, draft: dict) -> dict | None:
+    """查重并返回结构化结果（区分精确同名 exact_cause 与高度相似 similar_cause）。"""
     fid = draft.get("fault_id")
     if fid == "NEW":
         fname = _norm_name(draft.get("fault_name"))
         for f in kg.faults.values():
             if _norm_name(f.get("name")) == fname:
-                return f"图谱中已存在同名故障「{draft.get('fault_name')}」，疑似重复案例"
+                return {
+                    "kind": "exact_fault",
+                    "message": f"图谱中已存在同名故障「{draft.get('fault_name')}」，疑似重复案例",
+                }
         return None
     if fid not in kg.faults:
         return None
     cname = _norm_name(draft.get("cause_name"))
     for cid in kg.faults[fid].get("causes", []):
-        if _norm_name(kg.causes.get(cid, {}).get("name")) == cname:
-            return f"故障 {fid} 下已存在同名诱因「{draft.get('cause_name')}」，疑似重复案例"
+        existing = kg.causes.get(cid, {}).get("name", "")
+        if _norm_name(existing) == cname:
+            return {
+                "kind": "exact_cause",
+                "fault_id": fid,
+                "cause_id": cid,
+                "existing_name": existing,
+                "message": f"故障 {fid} 下已存在同名诱因「{draft.get('cause_name')}」，疑似重复案例（可复现强化贝叶斯后验）",
+            }
+    for cid in kg.faults[fid].get("causes", []):
+        existing = kg.causes.get(cid, {}).get("name", "")
+        if _bigram_jaccard(existing, cname) >= 0.65:
+            return {
+                "kind": "similar_cause",
+                "fault_id": fid,
+                "cause_id": cid,
+                "existing_name": existing,
+                "message": f"故障 {fid} 下存在高度相似诱因「{existing}」，疑似重复案例，请人工核对",
+            }
     return None
+
+
+def _check_conflict(kg: FaultTree, draft: dict) -> str | None:
+    """兼容封装：返回冲突提示文本（无冲突返回 None）。"""
+    detail = _find_conflict_detail(kg, draft)
+    return detail["message"] if detail else None
+
+
+def _save_kg(kg: FaultTree, action: str) -> None:
+    try:
+        kg.save(action=action)
+    except TypeError:
+        kg.save()
+
+
+def _sync_rag_case(record_id: str, record: dict, fault_name: str, cause_name: str, steps: list[str]) -> None:
+    """将审核并入/复现强化的维修案例同步写入动态 RAG 语料表。"""
+    try:
+        device = record.get("device") or "未指定设备"
+        step_str = "；".join(steps) if steps else (record.get("action") or "")
+        body = (
+            f"【回流案例·{device}·{fault_name}】\n"
+            f"记录编号：{record_id}；设备：{device}；故障现象：{record.get('fault', '')}；"
+            f"确认根因：{cause_name}；处置步骤：{step_str}"
+        )
+        store.add_rag_doc(record_id, "reflow_cases.txt", body)
+    except Exception:  # noqa: BLE001 - 同步语料失败不阻塞审核主流程
+        pass
 
 
 def _tags_for_merge(kg: FaultTree, fid: str, cid: str, draft: dict, record: dict, auto: bool) -> list[str]:
@@ -359,9 +439,12 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
     steps = draft.get("check_steps") or [
         s.strip() for s in target["action"].replace("；", "；\n").split("\n") if s.strip()
     ]
+    cause_name = draft.get("cause_name") or target["root_cause"]
+    find_fn = getattr(kg, "find_cause_by_name", None)
+    existed_cid = find_fn(fid, cause_name) if callable(find_fn) else None
     cid = kg.add_cause(
         fid,
-        name=draft.get("cause_name") or target["root_cause"],
+        name=cause_name,
         check_steps=steps,
         cost=draft.get("cost", "中"),
         risk=draft.get("risk", "中"),
@@ -372,11 +455,15 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
     learned = kg.observe_outcome(fid, cid, record_id)
     # 入库自动打标签：来源/设备/报警码/置信度/高频复发 + AI 内容标签
     tags = _tags_for_merge(kg, fid, cid, draft, target, auto)
-    kg.save()
+    _save_kg(kg, f"知识回流并入 {record_id}（{'AI自动' if auto else '人工审核'}）")
     ver = FaultTree().data["meta"]["version"]
     _log_version(ver, record_id, auto)
     _set_status(record_id, STATUS_MERGED)
+    fault_name = (kg.faults.get(fid) or {}).get("name", fid)
+    if getattr(kg.__class__, "__module__", "") == "kg.graph":
+        _sync_rag_case(record_id, target, fault_name, cause_name, steps)
     extra = f"，AI 草案置信度 {draft.get('confidence', '中')}" if draft else ""
+    reuse_note = "（复现已有诱因，未重复建节点）" if existed_cid else ""
     learn_note = ""
     if learned:
         after = FaultTree()
@@ -388,11 +475,52 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
                 f"（原先验排序第 {row['rank_prior']} 位）。"
             )
     return (
-        f"已并入图谱：{record_id} -> {fid} / {cid}{extra}\n"
+        f"已并入图谱：{record_id} -> {fid} / {cid}{reuse_note}{extra}\n"
         f"图谱版本升至 {ver}，"
         f"该故障的诱因排查链路已实时更新。{learn_note}"
         + (f"\n入库标签：{'、'.join(tags)}" if tags else "")
     )
+
+
+def reinforce(record_id: str, fault_id: str | None = None,
+              cause_id: str | None = None, auto: bool = False) -> str:
+    """复现已有诱因：不重复新建节点，直接累加贝叶斯 hits 强化排查排序并同步 RAG 案例。"""
+    items = _read_queue()
+    target = next((it for it in items if it["record_id"] == record_id), None)
+    if not target:
+        return f"未找到记录 {record_id}。"
+    if target.get("status") in (STATUS_MERGED, STATUS_REINFORCED):
+        return f"记录 {record_id} 已处理完成，无需重复操作。"
+    draft = target.get("draft") or {}
+    kg = FaultTree()
+    fid = (fault_id or target.get("matched_fault_id") or draft.get("fault_id") or "").strip()
+    if not fid or fid not in kg.faults:
+        return f"未定位到有效故障节点，无法复现强化：{record_id}"
+    cid = (cause_id or target.get("matched_cause_id") or "").strip()
+    if not cid or cid not in kg.faults[fid].get("causes", []):
+        cname = draft.get("cause_name") or target.get("root_cause", "")
+        cid = kg.find_cause_by_name(fid, cname) or ""
+    if not cid:
+        return f"故障 {fid} 下未找到匹配的已有诱因，请改用审核并入（approve）。"
+    if not kg.observe_outcome(fid, cid, record_id):
+        return f"贝叶斯观测更新失败：{fid} / {cid}"
+    _save_kg(kg, f"复现强化 {record_id} -> {fid}/{cid}（{'AI自动' if auto else '人工确认'}）")
+    ver = kg.data["meta"]["version"]
+    _log_version(ver, f"{record_id}(复现强化)", auto)
+    _set_status(record_id, STATUS_REINFORCED)
+    cause_name = kg.causes.get(cid, {}).get("name", cid)
+    fault_name = kg.faults[fid].get("name", fid)
+    steps = draft.get("check_steps") or kg.causes.get(cid, {}).get("check_steps") or []
+    if getattr(kg.__class__, "__module__", "") == "kg.graph":
+        _sync_rag_case(record_id, target, fault_name, cause_name, steps)
+    row = next((r for r in FaultTree().ranking_delta(fid) if r["id"] == cid), None)
+    learn_note = ""
+    if row:
+        learn_note = (
+            f"\n排查策略已强化：先验 {row['prior']:.2f} → 后验 {row['posterior']:.2f}，"
+            f"当前在 {fid} 中列第 {row['rank_now']} 位（原先验第 {row['rank_prior']} 位）。"
+        )
+    return f"已复现强化已有诱因：{record_id} -> {fid} / {cid}（未重复建节点），图谱版本 v{ver}。{learn_note}"
 
 
 def discard(record_id: str) -> str:

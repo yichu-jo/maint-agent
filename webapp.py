@@ -28,7 +28,15 @@ import auth as auth_hub  # noqa: E402
 import observability  # noqa: E402
 import store  # noqa: E402
 from kg.graph import _beta_params  # noqa: E402
-from kg_review import _is_stale, _read_queue, _write_queue, approve, ensure_draft  # noqa: E402
+from kg_review import (  # noqa: E402
+    _is_stale,
+    _read_queue,
+    approve,
+    delete_review,
+    enqueue_review,
+    ensure_draft,
+    reinforce,
+)
 from steps import build_step  # noqa: E402
 from tools import DATA_DIR, predict_maintenance  # noqa: E402
 from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
@@ -87,6 +95,14 @@ def _shared_knowledge():
         _KG = FaultTree()
         _RETRIEVER = BM25Retriever()
     return _KG, _RETRIEVER
+
+
+def _reload_knowledge():
+    """同时热重载图谱与 RAG 检索索引（审核并入/复现强化/回滚后调用）。"""
+    kg_obj, ret_obj = _shared_knowledge()
+    kg_obj.reload()
+    if hasattr(ret_obj, "reload"):
+        ret_obj.reload()
 
 # ---------- 用户体系（企业化改造：账号登录 + 角色分级；演示口令保留） ----------
 # 演示口令通过环境变量 MAINT_AGENT_PASS 修改；默认口令 maint2026
@@ -354,14 +370,15 @@ def _sync_conversation(message: str, reply: str, agent: MaintAgent) -> dict:
             "parts": parts,
         })
 
-        # 3) 知识回流待审核队列（与维修入库同格式，可被审核并入图谱）
-        kg_id = f"K-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        with open(DATA_DIR / "pending_kg_review.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps({
+        # 3) 知识回流待审核队列（若本轮已调 log_repair 则不再重复入队；统一写入 SQLite 消除竞态）
+        kg_id = None
+        if not any(t.startswith("log_repair") for t in agent.trace):
+            kg_id = f"K-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+            enqueue_review({
                 "record_id": kg_id, "device": device, "fault": message[:60],
                 "root_cause": suspect, "action": reply[:200],
                 "status": "待人工审核后并入故障树图谱", "source": "对话自动同步",
-            }, ensure_ascii=False) + "\n")
+            })
 
         return {"wo_no": wo_no, "parts_log_id": cp_id, "kg_id": kg_id,
                 "fault": fault["name"], "parts": parts}
@@ -471,7 +488,7 @@ def _draft_worker(record_id: str):
     """后台草案线程：失败只标记队列状态，绝不影响对话主流程。"""
     try:
         ensure_draft(record_id)
-        _shared_knowledge()[0].reload()   # 高置信自动入库时同步刷新共享图谱
+        _reload_knowledge()   # 高置信自动入库时同步刷新共享图谱与 RAG 索引
     except Exception:  # noqa: BLE001
         pass
 
@@ -664,7 +681,7 @@ _DRAFT_RETRYING = set()   # 正在重建草案的记录 ID，防止每次刷新�
 def _draft_retry(record_id: str):
     try:
         ensure_draft(record_id)
-        _shared_knowledge()[0].reload()   # 自愈重建可能触发自动入库，同步刷新共享图谱
+        _reload_knowledge()   # 自愈重建可能触发自动入库，同步刷新共享图谱与 RAG
     except Exception:  # noqa: BLE001
         pass
     finally:
@@ -682,7 +699,7 @@ def pending_draft():
     rec = ensure_draft(rid, force=force)
     if rec is None:
         return jsonify({"error": f"未找到记录 {rid}"}), 404
-    _shared_knowledge()[0].reload()   # 自动入库/草案更新后刷新共享图谱，保证各会话立即可见
+    _reload_knowledge()   # 自动入库/草案更新后刷新共享图谱与 RAG，保证各会话立即可见
     return jsonify(rec)
 
 
@@ -692,11 +709,8 @@ def pending_delete():
     """从知识回流队列中删除指定案例（不并入图谱，需管理员）。"""
     data = request.get_json(force=True)
     rid = (data.get("record_id") or "").strip()
-    items = _read_queue()
-    kept = [it for it in items if it.get("record_id") != rid]
-    if len(kept) == len(items):
+    if not delete_review(rid):
         return jsonify({"error": f"未找到记录 {rid}"}), 404
-    _write_queue(kept)
     return jsonify({"ok": True, "message": f"记录 {rid} 已删除"})
 
 
@@ -710,10 +724,26 @@ def review_approve():
         return jsonify({"error": "缺少 record_id"}), 400
     try:
         msg = approve(rid)
-        _shared_knowledge()[0].reload()   # 审核写入走独立实例，原地刷新共享图谱
+        _reload_knowledge()   # 审核写入走独立实例，原地刷新共享图谱与 RAG 索引
         return jsonify({"message": msg})
     except Exception as e:  # noqa: BLE001
         return jsonify({"error": f"审核并入失败：{e}"}), 500
+
+
+@app.post("/api/review/reinforce")
+@require_admin
+def review_reinforce():
+    """复现强化已有诱因：不新建重复节点，直接更新贝叶斯后验并同步 RAG（需管理员）。"""
+    data = request.get_json(force=True)
+    rid = (data.get("record_id") or "").strip()
+    if not rid:
+        return jsonify({"error": "缺少 record_id"}), 400
+    try:
+        msg = reinforce(rid, data.get("fault_id"), data.get("cause_id"))
+        _reload_knowledge()
+        return jsonify({"message": msg})
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"error": f"复现强化失败：{e}"}), 500
 
 
 # ============================================================
@@ -959,14 +989,44 @@ def uploaded_file(name):
 # ============================================================
 
 def _kg_log(action: str) -> str:
-    """写回图谱（版本号自动 +0.1）并记录版本日志。"""
+    """写回图谱（版本号自动 +0.1 + 留存快照）并记录版本日志。"""
     kg = get_agent().kg
-    kg.save()
+    try:
+        kg.save(action=action)
+    except TypeError:
+        kg.save()
     ver = kg.data["meta"]["version"]
     log = _read_json(STATE_DIR / "kg_versions.json", [])
     log.insert(0, {"version": ver, "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "action": action})
     _write_json(STATE_DIR / "kg_versions.json", log[:50])
     return ver
+
+
+@app.get("/api/kg/snapshots")
+def kg_snapshots():
+    """列出可回滚的图谱版本快照。"""
+    return jsonify(store.list_kg_snapshots())
+
+
+@app.post("/api/kg/rollback")
+@require_admin
+def kg_rollback():
+    """将故障树回滚到指定快照版本（需管理员）。"""
+    data = request.get_json(force=True)
+    version = str(data.get("version") or "").strip()
+    if not version:
+        return jsonify({"error": "缺少目标版本号 version"}), 400
+    kg = _shared_knowledge()[0]
+    try:
+        new_ver = kg.rollback(version)
+    except KeyError as e:
+        return jsonify({"error": str(e)}), 404
+    log = _read_json(STATE_DIR / "kg_versions.json", [])
+    log.insert(0, {"version": new_ver, "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                   "action": f"回滚至快照 v{version}"})
+    _write_json(STATE_DIR / "kg_versions.json", log[:50])
+    _reload_knowledge()
+    return jsonify({"ok": True, "version": new_ver, "rolled_back_to": version})
 
 
 def _split_codes(text: str) -> list[str]:
