@@ -91,9 +91,9 @@ def _shared_knowledge():
     global _KG, _RETRIEVER
     if _KG is None:
         from kg.graph import FaultTree
-        from rag.retriever import BM25Retriever
+        from rag.retriever import HybridRetriever
         _KG = FaultTree()
-        _RETRIEVER = BM25Retriever()
+        _RETRIEVER = HybridRetriever.from_env()
     return _KG, _RETRIEVER
 
 
@@ -216,11 +216,31 @@ def health():
         "status": "ok" if ok else "degraded",
         "uptime_s": u["uptime_s"],
         "kg_version": (_shared_knowledge()[0].data["meta"]["version"] if _KG else None),
+        "rag": (_RETRIEVER.status() if _RETRIEVER and hasattr(_RETRIEVER, "status") else None),
         "sessions": len(_AGENTS),
         "llm": {"calls": u["calls"], "prompt_tokens": u["prompt_tokens"],
                 "completion_tokens": u["completion_tokens"], "failures": u["failures"]},
         "checks": checks,
     }), (200 if ok else 503)
+
+
+@app.post("/api/rag/search")
+def rag_search():
+    """检索调试与双路召回对比入口（BM25 / 向量 / RRF 融合结果）。"""
+    data = request.get_json(force=True)
+    query = (data.get("query") or "").strip()
+    if not query:
+        return jsonify({"error": "缺少检索关键词 query"}), 400
+    try:
+        top_k = min(max(int(data.get("top_k") or 3), 1), 10)
+    except (TypeError, ValueError):
+        top_k = 3
+    _, retriever = _shared_knowledge()
+    if hasattr(retriever, "search_with_debug"):
+        return jsonify(retriever.search_with_debug(query, top_k=top_k))
+    hits = retriever.search(query, top_k=top_k)
+    return jsonify({"mode": "bm25-only", "embedder": "none", "hits": hits,
+                    "bm25_hits": hits, "vector_hits": []})
 
 
 def _session_id() -> str:

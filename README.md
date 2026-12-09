@@ -10,9 +10,10 @@
 
 | 测试 / 评测套件 | 规模 | 核心指标 | 实测结果 |
 |---|---|---|---|
-| 自动化单元与集成测试 | 16 个测试模块 | 全量回归（LLM 全 Mock） | **全绿通过（CI 门禁强制）** |
-| 故障匹配离线评测 (`A`) | 40 题 | Top-1 命中率 / 干扰句拒判率 | **100% / 100%**（均耗 0.33ms） |
-| RAG 检索离线评测 (`B`) | 35 题 | Recall@1 / Recall@3 / 锚点命中 | **100% / 100% / 100%**（均耗 0.06ms） |
+| 自动化单元与集成测试 | 17 个测试模块 | 全量回归（LLM 全 Mock） | **全绿通过（CI 门禁强制）** |
+| 故障匹配离线评测 (`A`) | 40 题 | Top-1 命中率 / 干扰句拒判率 | **100% / 100%**（均耗 0.28ms） |
+| RAG 基线评测 (`B`) | 35 题 | Recall@1 / Recall@3 / 锚点命中 | **100% / 100% / 100%**（均耗 0.07ms） |
+| RAG 困难消融评测 | 80 题（标准35+困难45） | Recall@1 / Recall@3 / MRR@3 | **93.8% / 100% / 0.9688**（三层 BM25） |
 | 端到端链路评测 (`C`) | 30 场景 | 全周期通过率 / 成本门控违例 | **100% / 0 违例** |
 | 视觉近似码核对评测 | 19 用例 | 近似提示命中率 / 精确码误提示 | **100% / 0 误提示** |
 
@@ -59,17 +60,28 @@
 - **原子轮次窗口裁剪**：`_trim_messages()` 按完整 `user -> assistant(tool_calls) -> tool` 轮次组进行滑动窗口与字符预算裁剪，严禁拆断工具调用配对导致 API 报错。
 - **主备模型降级（Fallback）**：主模型连续 3 次重试失败后自动切换至备用兼容模型（`FALLBACK_API_KEY` / `FALLBACK_MODEL`），保障演示与线上稳定性。
 
-### 2. 代码级 FSM 安全护栏 (`fsm.py`)
-- 排查步骤由有限状态机 `StepFSM` 强管控，任何时刻仅存在唯一 `current` 步骤。
-- 用户试图跳步确认或跳过**15 类高危操作**（断电、验电、带电、高压、开盖、拆卸、改参数、泄压等）时，代码层直接拒绝并触发 `fsm_alert` 前端强提醒，杜绝模型被用户话术诱导放行。
+### 2. 代码级 FSM 安全护栏与信息隐藏 (`fsm.py`, `agent.py`)
+- 排查步骤由有限状态机 `StepFSM` 强管控，任何时刻仅存在唯一 `current` 步骤；`_start_checklist()` **仅向 LLM 暴露当前这一步**（信息隐藏），防止模型提前泄露后续步骤。
+- `detect_jump_or_skip_intent()` 在进入 LLM 前作外层确定性前置拦截，用户试图跳步或跳过**15 类高危操作**（断电、验电、带电、高压、开盖、拆卸、改参数、泄压等）时零 LLM 调用直接阻断并触发 `fsm_alert` 前端强提醒。
 
-### 3. 成本门控贝叶斯自学习 (`kg/graph.py`)
+### 3. 成本门控贝叶斯自学习与复现强化 (`kg/graph.py`, `kg_review.py`)
 - **先易后难硬门控**：诱因按 `低成本 -> 中成本 -> 高成本` 分档硬排序，避免因概率波动引导一线工人直接拆解核心部件。
-- **Beta-Binomial 共轭更新**：同档内按后验概率 $\frac{\alpha_0 + \text{hits}}{\alpha_0 + \text{hits} + \beta_0 + \text{misses}}$ 降序（先验强度 $n_0=4$，未命中采用 $0.5$ 弱反证折扣），每次维修回流自动进化排查顺序。
+- **Beta-Binomial 共轭更新 & 复现强化**：同档内按后验概率 $\frac{\alpha_0 + \text{hits}}{\alpha_0 + \text{hits} + \beta_0 + \text{misses}}$ 降序（先验强度 $n_0=4$，未命中采用 $0.5$ 弱反证折扣）；支持对复现已有诱因直接累加后验而不新建重复节点（`/api/review/reinforce`），并引入二元组 Jaccard 查重拦截相似表述。
+- **原子落盘与快照回滚**：`FaultTree.save()` 先留存旧版完整快照至 SQLite `kg_snapshots`，再通过 `tmp -> os.replace` 原子写回，支持一键 `rollback()`（`/api/kg/rollback`）。
 
-### 4. 纯 Python 三层增强 BM25 检索 (`rag/retriever.py`)
-- 无外部向量库依赖，基于字符二元组与 `【小节】` 语义边界切块实现毫秒级可解释检索与原文引用溯源。
-- 融合**领域同义词扩展（9 组口语→规范词）**、**小节标题 3 倍 TF 加权**与**文档类型意图路由（2.5 倍加成）**，将 35 题 Recall@1 从 88.6% 提升至 100%。
+### 4. 双路混合检索（BM25 + 向量 + RRF）与 80 题消融实验 (`rag/retriever.py`, `benchmark_rag_ablation.py`)
+- **三层增强 BM25 + 向量 RRF 融合**：支持纯 Python 三层增强 BM25（9 组同义词扩展、`【小节】` 标题 3 倍 TF 加权、文档类型意图 2.5 倍路由）、离线 Subword 稠密向量及 OpenAI 兼容 Embedding API（`EMBEDDING_API_KEY` + 磁盘缓存），通过 RRF（$k=60$）融合排序并在向量异常时优雅降级为 BM25；支持审核入库后动态语料热重载（`reload()`）。
+- **80 题离线消融实验结果（标准 35 题 + 困难跨表述 45 题）**：
+
+| 检索配置 | All R@1 | All R@3 | All MRR@3 | Hard R@1 | Anchor@3 | Avg(ms) |
+|---|---|---|---|---|---|---|
+| 纯 BM25（无增强） | 88.8% | 100.0% | 0.9417 | 88.9% | 100.0% | 0.095 |
+| BM25 + 标题加权 | 88.8% | 100.0% | 0.9417 | 88.9% | 100.0% | 0.089 |
+| **BM25 + 三层规则增强** | **93.8%** | **100.0%** | **0.9688** | **88.9%** | **100.0%** | **0.104** |
+| 纯稠密向量 (`local-subword-dense-2048`) | 77.5% | 97.5% | 0.8688 | 75.6% | 95.0% | 4.745 |
+| Hybrid (BM25三层 + 向量 RRF) | 91.2% | 100.0% | 0.9542 | 88.9% | 98.8% | 4.839 |
+
+> 工程权衡结论：在无预训练向量的零依赖离线环境下，三层规则增强 BM25 在 R@1（93.8%）与延迟（0.1ms）上全面领先，因此系统默认以 `bm25-only` 零开销运行；配置 `EMBEDDING_API_KEY`（如 BGE-M3）后即可无缝激活预训练语义 RRF 双路融合。
 
 ### 5. 工业视觉防篡改核对 & 自研 Modbus TCP 协议栈 (`vision.py`, `plc_link.py`)
 - **多模态报修边界**：内置图像防解压炸弹校验与防 Prompt Injection 提示词；基于 Levenshtein 编辑距离（=1）与七段数码管易混字符矩阵（`0/O/9`、`3/8/B`、`5/S` 等）只提示核对、绝不私自篡改原始报警码，强制人工确认后再进入工单流。
@@ -89,6 +101,8 @@ set DEEPSEEK_API_KEY=sk-xxx        # 必填：DeepSeek API Key
 # 可选环境变量：
 # set VISION_API_KEY=ms-xxx        # 拍照报修多模态 Key（默认魔搭 API-Inference）
 # set VISION_MODEL=Qwen/Qwen2.5-VL-7B-Instruct
+# set EMBEDDING_API_KEY=ms-xxx     # 启用混合检索预训练向量路（默认 BAAI/bge-m3）
+# set MAINT_RAG_MODE=hybrid_local  # 无外部 Key 时启用离线稠密混合模式
 # set FALLBACK_API_KEY=sk-backup   # 主模型异常时的备用模型 Key
 # set MAINT_MODBUS_EXTERNAL_HOST=192.168.1.10  # 接入真实 PLC 时启用
 
@@ -100,9 +114,10 @@ python webapp.py                   # 默认监听 http://127.0.0.1:7860
 ### 运行测试与离线评测（无需 API Key）
 
 ```bash
-python -m pytest -q --tb=short     # 运行全量自动化单元测试（LLM 全 Mock）
-python benchmark_full.py           # 运行全链路离线评测（A 匹配 / B 检索 / C 端到端）
-python benchmark_code_check.py     # 运行近似报警码核对评测
+python -m pytest -q --tb=short          # 运行全量自动化单元测试（LLM 全 Mock）
+python benchmark_full.py                # 运行全链路离线评测（A 匹配 / B 检索 / C 端到端）
+python benchmark_rag_ablation.py        # 运行 80 题 RAG 5 组消融实验
+python benchmark_code_check.py          # 运行近似报警码核对评测
 ```
 
 ---

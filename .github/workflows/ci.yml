@@ -28,6 +28,9 @@ jobs:
       - name: 全链路评测基线（故障匹配/检索/端到端，确定性）
         run: |
           python benchmark_full.py
+      - name: RAG 80 题消融实验基线
+        run: |
+          python benchmark_rag_ablation.py --no-save
       - name: 近似码校验基线
         run: |
           python benchmark_code_check.py
