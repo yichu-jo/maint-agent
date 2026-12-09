@@ -32,7 +32,10 @@ class SensorSimTests(unittest.TestCase):
 
     def test_no_duplicate_while_active(self):
         self._ticks(5, {("VMC850", "chuck_pressure"): 3.0})
-        self.assertEqual(len([e for e in sensors.events() if e["status"] == "active"]), 1)
+        self.assertEqual(
+            len([e for e in sensors.events() if e["status"] == "active" and e["metric"] == "chuck_pressure"]),
+            1,
+        )
 
     def test_recovery_resolves_event(self):
         self._ticks(2, {("VMC850", "chuck_pressure"): 3.0})

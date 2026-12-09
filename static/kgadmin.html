@@ -287,7 +287,7 @@ function esc(s) { return escapeHtml(String(s == null ? "" : s)); }
 // ============================================================
 // 知识图谱后台管理
 // ============================================================
-let kgData = null, kgVersions = [], kgDocs = [];
+let kgData = null, kgVersions = [], kgDocs = [], kgSnapshots = [];
 let kgPos = {};   // id -> {x,y,w,h}
 let kgDrag = null;
 let kgFold = new Set();   // 已折叠的故障 id（图谱自动刷新后仍保留折叠状态）
@@ -299,12 +299,13 @@ const kgSvg = () => $("kg-svg");
 
 async function loadKg() {
   try {
-    const [kg, vers, docs] = await Promise.all([
+    const [kg, vers, docs, snaps] = await Promise.all([
       fetch("/api/kg").then(r => r.json()),
       fetch("/api/kg/versions").then(r => r.json()),
       fetch("/api/kg/docs").then(r => r.json()),
+      fetch("/api/kg/snapshots").then(r => r.json()).catch(() => []),
     ]);
-    kgData = kg; kgVersions = vers; kgDocs = docs;
+    kgData = kg; kgVersions = vers; kgDocs = docs; kgSnapshots = Array.isArray(snaps) ? snaps : [];
     $("kg-ver").textContent = `图谱版本 v${kg.meta.version} · 覆盖 ${(kg.meta.devices || []).join("/")}`;
     buildGraph();
     renderCases();
@@ -753,7 +754,10 @@ async function uploadDoc() {
 
 async function delDoc(did) {
   if (!confirm("确认删除该文档？")) return;
-  await fetch("/api/kg/docs/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: did }) });
+  try {
+    const res = await fetch("/api/kg/docs/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: did }) }).then(r => r.json());
+    if (res && res.error) alert(res.error);
+  } catch (e) { alert("请求失败，请检查服务"); }
   loadKg();
 }
 
@@ -770,10 +774,38 @@ async function importExcel(inp) {
   } else alert(res.error || "导入失败，请确认列名：设备/故障名称/报警码/故障现象/严重度/诱因/排查步骤/成本/风险/先验概率/备件/标签");
 }
 
-// ---------- 版本记录 ----------
+// ---------- 版本记录与快照回滚 ----------
+async function rollbackVersion(ver) {
+  if (!confirm(`确认将故障树回滚至快照 v${ver}？（回滚前会自动保存当前版本快照，需要管理员账号）`)) return;
+  try {
+    const res = await fetch("/api/kg/rollback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: ver }),
+    }).then(r => r.json());
+    if (res && res.ok) {
+      alert(`已回滚至快照 v${res.rolled_back_to}，当前版本 v${res.version}`);
+      loadKg();
+    } else {
+      alert((res && res.error) || "回滚失败");
+    }
+  } catch (e) { alert("请求失败，请检查服务"); }
+}
+
 function renderVersions() {
+  const snapHtml = kgSnapshots.length ? `
+    <div style="margin-bottom:14px">
+      <div class="kv" style="margin-bottom:6px"><b style="color:var(--brand2)">📦 可回滚快照（最近 ${kgSnapshots.length} 版）</b></div>
+      ${kgSnapshots.map(s => `
+        <div class="ver-item" style="justify-content:space-between">
+          <span><span class="vtag">v${esc(s.version)}</span> ${esc(s.action || "变更前快照")} <span class="vtime">${esc(s.created_at)}</span></span>
+          <button class="del-btn" style="color:var(--warn);border-color:rgba(229,165,60,.45)" onclick="rollbackVersion('${esc(s.version)}')">↶ 回滚</button>
+        </div>`).join("")}
+    </div>` : "";
   $("kgtab-vers").innerHTML = kgData ? `
-    <div class="kv" style="margin-bottom:10px">当前版本：<b style="color:var(--brand2)">v${kgData.meta.version}</b>　每次增删改自动 +0.1，可追溯</div>
+    <div class="kv" style="margin-bottom:10px">当前版本：<b style="color:var(--brand2)">v${kgData.meta.version}</b>　每次增删改自动 +0.1，可追溯、可回滚</div>
+    ${snapHtml}
+    <div class="kv" style="margin-bottom:6px"><b>变更审计日志</b></div>
     ${kgVersions.length ? kgVersions.map(v => `
       <div class="ver-item"><span class="vtag">v${esc(v.version)}</span><span>${esc(v.action)}</span><span class="vtime">${esc(v.time)}</span></div>`).join("")
       : '<div class="empty">暂无变更记录（保存任意节点后生成）</div>'}` : "";

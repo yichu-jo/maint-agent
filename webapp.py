@@ -261,6 +261,15 @@ def _get_session_lock(sid: str) -> threading.Lock:
         return lock
 
 
+def _peek_agent() -> MaintAgent | None:
+    """只读取当前会话已有的 Agent，不触发初始化（避免非对话页面依赖 LLM Key 或占用会话池）。"""
+    sid = session.get("sid")
+    if not sid:
+        return None
+    with _AGENTS_LOCK:
+        return _AGENTS.get(sid)
+
+
 def get_agent() -> MaintAgent:
     """按浏览器会话取 Agent 实例；多人并发时对话历史各自独立、互不污染。"""
     sid = _session_id()
@@ -499,7 +508,7 @@ def chat_stream():
 @app.get("/api/fsm")
 def fsm_state():
     """当前会话的检修步骤状态机快照（页面刷新后恢复进度卡）。"""
-    agent = get_agent()
+    agent = _peek_agent()
     fsm = getattr(agent, "fsm", None)
     return jsonify({"fsm": fsm.snapshot() if fsm else None})
 
@@ -580,7 +589,7 @@ def api_history():
 
     新访客的会话池实例是全新的 → 历史为空 → 前端保持初始欢迎语，零记录。
     """
-    agent = get_agent()
+    agent = _peek_agent()
     msgs = []
     for m in getattr(agent, "messages", []):
         role = m.get("role")
@@ -595,7 +604,7 @@ def api_history():
 @app.get("/api/kg")
 def kg():
     """故障树全量数据（补充后验概率等学习派生字段），前端渲染图谱面板。"""
-    data = get_agent().kg.data
+    data = _shared_knowledge()[0].data
     causes = {}
     for cid, c in data["causes"].items():
         alpha, beta = _beta_params(c)
@@ -611,7 +620,7 @@ def kg():
 @app.get("/api/kg/learning/<fault_id>")
 def api_kg_learning(fault_id):
     """贝叶斯排查策略学习视图：当前后验排序 + 与纯先验排序的名次对比。"""
-    ft = get_agent().kg
+    ft = _shared_knowledge()[0]
     return jsonify({
         "fault_id": fault_id,
         "causes": ft.ranked_causes(fault_id),
@@ -624,11 +633,10 @@ def api_kg_learning(fault_id):
 def api_kg_learning_reset():
     """清空学习统计（演示复位用，需管理员）。"""
     data = request.get_json(silent=True) or {}
-    ft = get_agent().kg
+    ft = _shared_knowledge()[0]
     cleared = ft.reset_stats(data.get("fault_id"))
     if cleared:
-        ft.save()
-        _kg_log(f"清空排查策略学习统计（{cleared} 个诱因，版本 v{ft.data['meta']['version']}）")
+        _kg_log(f"清空排查策略学习统计（{cleared} 个诱因）")
     return jsonify({"ok": True, "cleared": cleared, "version": ft.data["meta"]["version"]})
 
 
@@ -806,7 +814,7 @@ def _maint_due(task: dict) -> str:
 @app.get("/api/dashboard")
 def dashboard():
     """总览首页一次性数据：设备状态、指标、故障TOP、紧急告警、待办保养。"""
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     devices = _read_json(STATE_DIR / "devices.json", {"devices": []})["devices"]
     repairs = store.list_repairs()
     orders = store.list_workorders()
@@ -1010,7 +1018,7 @@ def uploaded_file(name):
 
 def _kg_log(action: str) -> str:
     """写回图谱（版本号自动 +0.1 + 留存快照）并记录版本日志。"""
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     try:
         kg.save(action=action)
     except TypeError:
@@ -1060,7 +1068,7 @@ def kg_fault_save():
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify({"error": "故障名称不能为空"}), 400
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     fid = (data.get("id") or "").strip()
     fields = {
         "name": name,
@@ -1090,7 +1098,7 @@ def kg_fault_save():
 def kg_fault_delete():
     data = request.get_json(force=True)
     fid = (data.get("id") or "").strip()
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     if fid not in kg.faults:
         return jsonify({"error": f"未找到故障 {fid}"}), 404
     name = kg.faults[fid]["name"]
@@ -1109,7 +1117,7 @@ def kg_cause_save():
     data = request.get_json(force=True)
     fault_id = (data.get("fault_id") or "").strip()
     name = (data.get("name") or "").strip()
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     if fault_id not in kg.faults:
         return jsonify({"error": f"未找到故障 {fault_id}"}), 404
     if not name:
@@ -1140,7 +1148,7 @@ def kg_cause_save():
 def kg_cause_delete():
     data = request.get_json(force=True)
     cid = (data.get("id") or "").strip()
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     if cid not in kg.causes:
         return jsonify({"error": f"未找到诱因 {cid}"}), 404
     name = kg.causes[cid]["name"]
@@ -1159,7 +1167,7 @@ def kg_part_save():
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify({"error": "备件名称不能为空"}), 400
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     pid = (data.get("id") or "").strip()
     fields = {
         "name": name,
@@ -1183,7 +1191,7 @@ def kg_part_save():
 def kg_part_delete():
     data = request.get_json(force=True)
     pid = (data.get("id") or "").strip()
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     if pid not in kg.parts:
         return jsonify({"error": f"未找到备件 {pid}"}), 404
     name = kg.parts[pid]["name"]
@@ -1211,7 +1219,7 @@ def kg_docs_upload():
     """上传故障相关图纸 / 维修文档并登记关联故障节点。"""
     f = request.files.get("file")
     fault_id = (request.form.get("fault_id") or "").strip()
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     if not f or not f.filename:
         return jsonify({"error": "未收到文件"}), 400
     if fault_id not in kg.faults:
@@ -1278,7 +1286,7 @@ def kg_import():
     if not rows:
         return jsonify({"error": "文件中没有数据行"}), 400
 
-    kg = get_agent().kg
+    kg = _shared_knowledge()[0]
     added_f, added_c, skipped = 0, 0, 0
     for row in rows:
         get = lambda k: str(row.get(k) or "").strip()  # noqa: E731

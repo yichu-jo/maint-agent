@@ -556,10 +556,9 @@ async function loadFsm() {
 async function loadHistory() {
   try {
     const r = await fetch("/api/history");
+    if (r.redirected) return;
     const msgs = ((await r.json()).messages || []).filter(m => m.text.trim());
-    // 跳过最后一条欢迎语（页面已有）；只恢复真实对话轮次
-    const dialog = msgs.slice(0, -1).filter(m => m.text.length > 2);
-    dialog.forEach(m => addMsg(m.role === "user" ? "user" : "bot", m.text));
+    msgs.filter(m => m.text.length > 0).forEach(m => addMsg(m.role === "user" ? "user" : "bot", m.text));
   } catch (e) { /* 忽略 */ }
 }
 
@@ -619,6 +618,7 @@ async function send() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: text })
     });
+    if (resp.redirected) { location.href = "/login"; return; }
     const ctype = resp.headers.get("Content-Type") || "";
     if (!resp.ok || !ctype.includes("text/event-stream") || !resp.body) {
       const data = await resp.json();
@@ -1049,14 +1049,14 @@ function renderPending(pending) {
       </div>
       <div class="kv">${p.device}｜${escapeHtml(p.fault)}${p.source ? "｜" + p.source : ""}<br>根因：${escapeHtml(p.root_cause)}<br>处置：${escapeHtml(p.action)}</div>
       ${draftHtml}
-      <div style="margin-top:8px"><button class="approve-btn" onclick="approveCase('${p.record_id}')">✓ 审核通过，并入故障树图谱</button></div></div>`;
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="approve-btn" onclick="approveCase('${p.record_id}')">✓ 审核通过，并入故障树图谱</button>${p.matched_cause_id ? `<button class="approve-btn" style="background:rgba(229,165,60,.16);color:var(--warn);border-color:rgba(229,165,60,.45)" onclick="reinforceCase('${p.record_id}')">⚡ 复现强化贝叶斯后验</button>` : ""}</div></div>`;
   }).join("")
     : '<div class="empty">队列为空，维修确认或对话报修后自动进入</div>';
   html += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">已并入图谱 / 已驳回（${merged.length}）</h3>`;
   html += merged.length ? merged.map(p => `
     <div class="row-card"><div class="head"><b>${p.record_id}</b>
         <span style="display:flex;align-items:center;gap:6px">
-          <span class="pill ok">${p.status.includes("驳回") ? "已驳回" : (p.auto_merged ? "🤖 AI 自动入库" : "已并入图谱")}</span>
+          <span class="pill ok">${p.status.includes("驳回") ? "已驳回" : (p.status.includes("强化") || p.auto_reinforced ? "⚡ 已复现强化" : (p.auto_merged ? "🤖 AI 自动入库" : "已并入图谱"))}</span>
           <button class="del-btn" onclick="delPending('${p.record_id}')">删除</button>
         </span>
       </div>
@@ -1087,14 +1087,28 @@ function approveCase(rid) {
   }).catch(() => alert("请求失败，请检查服务"));
 }
 
+function reinforceCase(rid) {
+  if (!confirm(`确认按已有诱因复现强化案例 ${rid} 的贝叶斯后验（不重复新建节点）？`)) return;
+  fetch("/api/review/reinforce", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ record_id: rid }),
+  }).then(r => r.json()).then(d => {
+    alert(d.message || d.error || "操作完成");
+    refreshPanel();
+  }).catch(() => alert("请求失败，请检查服务"));
+}
+
 function delWorkorder(woNo) {
   if (!confirm(`确认删除工单 ${woNo}？删除后不可恢复。`)) return;
   fetch("/api/workorders/delete", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ wo_no: woNo }),
-  }).then(r => r.json()).then(d => { refreshPanel(); })
-    .catch(() => alert("请求失败，请检查服务"));
+  }).then(r => r.json()).then(d => {
+    if (d && d.error) alert(d.error);
+    refreshPanel();
+  }).catch(() => alert("请求失败，请检查服务"));
 }
 
 function delPartsLog(id) {
@@ -1103,8 +1117,10 @@ function delPartsLog(id) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }),
-  }).then(r => r.json()).then(d => { refreshPanel(); })
-    .catch(() => alert("请求失败，请检查服务"));
+  }).then(r => r.json()).then(d => {
+    if (d && d.error) alert(d.error);
+    refreshPanel();
+  }).catch(() => alert("请求失败，请检查服务"));
 }
 
 function delPending(rid) {
@@ -1113,8 +1129,10 @@ function delPending(rid) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ record_id: rid }),
-  }).then(r => r.json()).then(d => { refreshPanel(); })
-    .catch(() => alert("请求失败，请检查服务"));
+  }).then(r => r.json()).then(d => {
+    if (d && d.error) alert(d.error);
+    refreshPanel();
+  }).catch(() => alert("请求失败，请检查服务"));
 }
 
 loadVisionStatus();

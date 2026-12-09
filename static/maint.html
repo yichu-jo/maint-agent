@@ -351,7 +351,10 @@ async function doneTask(tid) {
 
 async function delTask(tid) {
   if (!confirm(`确认删除保养任务 ${tid}？`)) return;
-  await fetch("/api/maint/tasks/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task_id: tid }) });
+  try {
+    const res = await fetch("/api/maint/tasks/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task_id: tid }) }).then(r => r.json());
+    if (res && res.error) alert(res.error);
+  } catch (e) { alert("请求失败，请检查服务"); }
   loadMaint();
 }
 
@@ -403,7 +406,10 @@ function renderHistory(records) {
 
 async function delHistory(hid) {
   if (!confirm("确认删除该条保养记录？")) return;
-  await fetch("/api/maint/history/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: hid }) });
+  try {
+    const res = await fetch("/api/maint/history/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: hid }) }).then(r => r.json());
+    if (res && res.error) alert(res.error);
+  } catch (e) { alert("请求失败，请检查服务"); }
   loadMaint();
 }
 

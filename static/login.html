@@ -53,11 +53,11 @@
     <div class="divider">或使用演示口令</div>
     <form class="demo" method="get" action="/login" autocomplete="off">
       <label for="pw">演示口令</label>
-      <input id="pw" name="pw" type="password" placeholder="评审账号提供的口令" required>
+      <input id="pw" name="pw" type="password" placeholder="输入演示访问口令" required>
       <button type="submit">进入演示</button>
     </form>
     <p class="tip">默认账号：admin / admin123（管理员）、worker / worker123（工人）<br>
-       演示口令随作品提交表单一并提供</p>
+       演示口令可通过环境变量 MAINT_AGENT_PASS 配置（默认 maint2026）</p>
   </div>
   <script>
     if (new URLSearchParams(location.search).get("err"))

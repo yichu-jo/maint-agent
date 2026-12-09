@@ -334,6 +334,24 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r3.status_code, 429)
 
+    def test_non_chat_get_apis_work_without_deepseek_key(self):
+        """回归：非对话 GET 接口无需 DEEPSEEK_API_KEY，也不应向 _AGENTS 池误塞新会话。"""
+        import os
+        self._login_as("worker")
+        webapp._AGENTS.clear()
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}, clear=False), \
+             patch("agent._load_api_key", return_value=None):
+            for path in (
+                "/api/dashboard",
+                "/api/kg",
+                "/api/kg/learning/F_SERVO_OVERLOAD",
+                "/api/fsm",
+                "/api/history",
+            ):
+                r = self.client.get(path)
+                self.assertEqual(r.status_code, 200, f"{path} failed without DEEPSEEK_API_KEY")
+        self.assertEqual(len(webapp._AGENTS), 0)
+
 
 class FrontendScriptSyntaxTests(unittest.TestCase):
     def test_index_sse_patterns_and_inline_js_syntax(self):
