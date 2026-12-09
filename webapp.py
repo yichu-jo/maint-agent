@@ -14,10 +14,12 @@ import secrets
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime, timedelta
+from functools import wraps
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session, stream_with_context
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -34,11 +36,46 @@ from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionErr
 app = Flask(__name__, static_folder="static")
 STATE_DIR = Path(__file__).parent / "data"
 _AGENTS: dict[str, MaintAgent] = {}                     # 会话ID -> Agent 实例
+_SESSION_LOCKS: dict[str, threading.Lock] = {}         # 会话ID -> 独立会话锁（避免全局卡死）
 _AGENTS_LOCK = threading.Lock()
 _AGENTS_MAX = 30                                        # 进程内缓存上限，超出淘汰最早会话
 _KG = None                                              # 全局共享：故障树知识图谱
 _RETRIEVER = None                                       # 全局共享：文档检索器
 vision_analyzer = VisionAnalyzer()
+
+ALLOWED_UPLOAD_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".txt", ".csv", ".xlsx", ".docx"}
+INLINE_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+CHAT_RATE_LIMIT = int(os.environ.get("MAINT_RATE_LIMIT_CHAT", "20"))
+VISION_RATE_LIMIT = int(os.environ.get("MAINT_RATE_LIMIT_VISION", "10"))
+
+
+class _RateLimiter:
+    """线程安全的轻量滑动窗口限流器（按会话/端点防止 LLM 接口被刷）。"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def allow(self, key: str, limit: int, window_sec: float = 60.0) -> bool:
+        if limit <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - window_sec
+        with self._lock:
+            q = self._buckets.setdefault(key, deque())
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                return False
+            q.append(now)
+            return True
+
+    def reset(self):
+        with self._lock:
+            self._buckets.clear()
+
+
+_RATE_LIMITER = _RateLimiter()
 
 
 def _shared_knowledge():
@@ -132,6 +169,16 @@ def _admin_denied():
     return jsonify({"error": "需要管理员账号（admin）执行该操作"}), 403
 
 
+def require_admin(fn):
+    """RBAC 统一装饰器：管理员或高危变更接口必须具备 admin 角色。"""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if current_role() != "admin":
+            return _admin_denied()
+        return fn(*args, **kwargs)
+    return wrapper
+
+
 @app.get("/api/health")
 def health():
     """存活/就绪探针（免登录门）：服务、数据库、传感线程、LLM 计量。
@@ -169,6 +216,15 @@ def _session_id() -> str:
     return sid
 
 
+def _get_session_lock(sid: str) -> threading.Lock:
+    with _AGENTS_LOCK:
+        lock = _SESSION_LOCKS.get(sid)
+        if lock is None:
+            lock = threading.Lock()
+            _SESSION_LOCKS[sid] = lock
+        return lock
+
+
 def get_agent() -> MaintAgent:
     """按浏览器会话取 Agent 实例；多人并发时对话历史各自独立、互不污染。"""
     sid = _session_id()
@@ -178,8 +234,11 @@ def get_agent() -> MaintAgent:
             kg, retriever = _shared_knowledge()
             agent = MaintAgent(kg=kg, retriever=retriever)
             _AGENTS[sid] = agent
+            _SESSION_LOCKS.setdefault(sid, threading.Lock())
             while len(_AGENTS) > _AGENTS_MAX:   # 淘汰最早创建的会话
-                _AGENTS.pop(next(iter(_AGENTS)))
+                evicted = next(iter(_AGENTS))
+                _AGENTS.pop(evicted, None)
+                _SESSION_LOCKS.pop(evicted, None)
         return agent
 
 
@@ -310,18 +369,27 @@ def _sync_conversation(message: str, reply: str, agent: MaintAgent) -> dict:
         return {"error": str(e)}
 
 
+def _sse_event(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
 @app.post("/api/chat")
 def chat():
     data = request.get_json(force=True)
     message = (data.get("message") or "").strip()
     if not message:
         return jsonify({"error": "空消息"}), 400
+    sid = _session_id()
+    if not _RATE_LIMITER.allow(f"chat:{sid}", CHAT_RATE_LIMIT):
+        return jsonify({"error": "请求过于频繁，请稍后再试"}), 429
     agent = get_agent()
-    agent.trace.clear()
-    try:
-        reply = agent.chat(message)
-    except Exception as e:  # noqa: BLE001 - 演示环境下把异常转成可读回复
-        return jsonify({"error": f"调用失败：{e}"}), 500
+    lock = _get_session_lock(sid)
+    with lock:
+        agent.trace.clear()
+        try:
+            reply = agent.chat(message)
+        except Exception as e:  # noqa: BLE001 - 演示环境下把异常转成可读回复
+            return jsonify({"error": f"调用失败：{e}"}), 500
     sync = _sync_conversation(message, reply, agent)
     kg_id = sync.get("kg_id")
     if kg_id:   # AI 预审核：后台为回流案例生成结构化图谱草案，不阻塞对话
@@ -333,6 +401,62 @@ def chat():
         "fsm": getattr(agent, "fsm_snapshot", None),
         "fsm_alert": getattr(agent, "fsm_alert", None),
     })
+
+
+@app.post("/api/chat/stream")
+def chat_stream():
+    """SSE 全链路流式接口：实时推送 tool_start/tool_end/fsm_alert/token/final 事件。"""
+    data = request.get_json(force=True)
+    message = (data.get("message") or "").strip()
+    if not message:
+        return jsonify({"error": "空消息"}), 400
+    sid = _session_id()
+    if not _RATE_LIMITER.allow(f"chat:{sid}", CHAT_RATE_LIMIT):
+        return jsonify({"error": "请求过于频繁，请稍后再试"}), 429
+    agent = get_agent()
+    lock = _get_session_lock(sid)
+
+    def generate():
+        reply = ""
+        ttft_ms = 0
+        try:
+            with lock:
+                agent.trace.clear()
+                if hasattr(agent, "chat_stream"):
+                    for ev in agent.chat_stream(message):
+                        kind = ev.get("type")
+                        if kind == "done":
+                            reply = ev.get("reply", "")
+                            ttft_ms = ev.get("ttft_ms", 0)
+                        elif kind in ("tool_start", "tool_end", "fsm_alert", "token"):
+                            yield _sse_event(kind, ev)
+                else:
+                    reply = agent.chat(message)
+                    if reply:
+                        yield _sse_event("token", {"type": "token", "text": reply})
+            sync = _sync_conversation(message, reply, agent)
+            kg_id = sync.get("kg_id")
+            if kg_id:
+                threading.Thread(target=_draft_worker, args=(kg_id,), daemon=True).start()
+            step = build_step(reply, getattr(agent, "step", None))
+            yield _sse_event("final", {
+                "reply": reply,
+                "trace": agent.trace,
+                "sync": sync,
+                "step": step,
+                "citations": agent.citations,
+                "fsm": getattr(agent, "fsm_snapshot", None),
+                "fsm_alert": getattr(agent, "fsm_alert", None),
+                "ttft_ms": ttft_ms,
+            })
+        except Exception as e:  # noqa: BLE001 - 流式异常转可读错误事件
+            yield _sse_event("error", {"error": f"调用失败：{e}"})
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/fsm")
@@ -355,8 +479,10 @@ def _draft_worker(record_id: str):
 @app.post("/api/reset")
 def reset():
     """清空当前浏览器会话的对话历史，恢复初始状态（演示重跑用）。"""
+    sid = _session_id()
     with _AGENTS_LOCK:
-        _AGENTS.pop(_session_id(), None)
+        _AGENTS.pop(sid, None)
+        _SESSION_LOCKS.pop(sid, None)
     return jsonify({"ok": True})
 
 
@@ -368,6 +494,9 @@ def vision_status():
 @app.post("/api/vision/analyze")
 def vision_analyze():
     """提取照片中的报警码与可见异常；此接口不进入对话、不写任何维保数据。"""
+    sid = _session_id()
+    if not _RATE_LIMITER.allow(f"vision:{sid}", VISION_RATE_LIMIT):
+        return jsonify({"error": "识别请求过于频繁，请稍后再试"}), 429
     upload = request.files.get("file")
     if upload is None:
         return jsonify({"error": "未收到照片"}), 400
@@ -454,10 +583,9 @@ def api_kg_learning(fault_id):
 
 
 @app.post("/api/kg/learning/reset")
+@require_admin
 def api_kg_learning_reset():
     """清空学习统计（演示复位用，需管理员）。"""
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(silent=True) or {}
     ft = get_agent().kg
     cleared = ft.reset_stats(data.get("fault_id"))
@@ -473,10 +601,9 @@ def workorders():
 
 
 @app.post("/api/workorders/delete")
+@require_admin
 def workorder_delete():
     """删除指定工单（演示数据可删减，需管理员）。"""
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     wo_no = (data.get("wo_no") or "").strip()
     if not re.fullmatch(r"WO-\d{8}-\d{3}", wo_no):
@@ -498,10 +625,9 @@ def partslog():
 
 
 @app.post("/api/partslog/delete")
+@require_admin
 def partslog_delete():
     """删除指定对话备件关联记录（需管理员）。"""
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     pid = (data.get("id") or "").strip()
     if not store.delete_conv_part(pid):
@@ -561,10 +687,9 @@ def pending_draft():
 
 
 @app.post("/api/pending/delete")
+@require_admin
 def pending_delete():
     """从知识回流队列中删除指定案例（不并入图谱，需管理员）。"""
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     rid = (data.get("record_id") or "").strip()
     items = _read_queue()
@@ -576,10 +701,9 @@ def pending_delete():
 
 
 @app.post("/api/review/approve")
+@require_admin
 def review_approve():
     """知识回流一键审核：案例根因并入故障树图谱（需管理员）。"""
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     rid = (data.get("record_id") or "").strip()
     if not rid:
@@ -749,9 +873,8 @@ def maint_task_done():
 
 
 @app.post("/api/maint/tasks/delete")
+@require_admin
 def maint_task_delete():
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     tid = (data.get("task_id") or "").strip()
     tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
@@ -768,9 +891,8 @@ def maint_history():
 
 
 @app.post("/api/maint/history/delete")
+@require_admin
 def maint_history_delete():
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     hid = (data.get("id") or "").strip()
     records = _read_json(STATE_DIR / "maint_history.json", {"records": []})["records"]
@@ -812,11 +934,13 @@ def maint_checklist_toggle():
 
 @app.post("/api/upload")
 def upload():
-    """通用文件上传（现场照片 / 图纸文档），存 data/uploads。"""
+    """通用文件上传（现场照片 / 图纸文档），存 data/uploads（限制扩展名白名单）。"""
     f = request.files.get("file")
     if not f or not f.filename:
         return jsonify({"error": "未收到文件"}), 400
-    ext = Path(f.filename).suffix.lower()[:8] or ".bin"
+    ext = Path(f.filename).suffix.lower()[:8]
+    if ext not in ALLOWED_UPLOAD_EXTS:
+        return jsonify({"error": f"不支持的文件类型：{ext or '无扩展名'}"}), 400
     name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}{ext}"
     f.save(UPLOAD_DIR / name)
     return jsonify({"ok": True, "file": name, "url": f"/uploads/{name}"})
@@ -824,7 +948,10 @@ def upload():
 
 @app.get("/uploads/<path:name>")
 def uploaded_file(name):
-    return send_from_directory(UPLOAD_DIR, name)
+    ext = Path(name).suffix.lower()
+    resp = send_from_directory(UPLOAD_DIR, name, as_attachment=(ext not in INLINE_IMAGE_EXTS))
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 # ============================================================
@@ -847,9 +974,8 @@ def _split_codes(text: str) -> list[str]:
 
 
 @app.post("/api/kg/fault/save")
+@require_admin
 def kg_fault_save():
-    if current_role() != "admin":
-        return _admin_denied()
     data = request.get_json(force=True)
     name = (data.get("name") or "").strip()
     if not name:
@@ -880,6 +1006,7 @@ def kg_fault_save():
 
 
 @app.post("/api/kg/fault/delete")
+@require_admin
 def kg_fault_delete():
     data = request.get_json(force=True)
     fid = (data.get("id") or "").strip()
@@ -897,6 +1024,7 @@ def kg_fault_delete():
 
 
 @app.post("/api/kg/cause/save")
+@require_admin
 def kg_cause_save():
     data = request.get_json(force=True)
     fault_id = (data.get("fault_id") or "").strip()
@@ -928,6 +1056,7 @@ def kg_cause_save():
 
 
 @app.post("/api/kg/cause/delete")
+@require_admin
 def kg_cause_delete():
     data = request.get_json(force=True)
     cid = (data.get("id") or "").strip()
@@ -944,6 +1073,7 @@ def kg_cause_delete():
 
 
 @app.post("/api/kg/part/save")
+@require_admin
 def kg_part_save():
     data = request.get_json(force=True)
     name = (data.get("name") or "").strip()
@@ -969,6 +1099,7 @@ def kg_part_save():
 
 
 @app.post("/api/kg/part/delete")
+@require_admin
 def kg_part_delete():
     data = request.get_json(force=True)
     pid = (data.get("id") or "").strip()
@@ -995,6 +1126,7 @@ def kg_docs():
 
 
 @app.post("/api/kg/docs/upload")
+@require_admin
 def kg_docs_upload():
     """上传故障相关图纸 / 维修文档并登记关联故障节点。"""
     f = request.files.get("file")
@@ -1005,6 +1137,8 @@ def kg_docs_upload():
     if fault_id not in kg.faults:
         return jsonify({"error": "请先选择关联故障"}), 400
     ext = Path(f.filename).suffix.lower()[:8]
+    if ext not in ALLOWED_UPLOAD_EXTS:
+        return jsonify({"error": f"不支持的文件类型：{ext or '无扩展名'}"}), 400
     name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}{ext}"
     f.save(UPLOAD_DIR / name)
     docs = _read_json(STATE_DIR / "kg_docs.json", {"docs": []})["docs"]
@@ -1020,6 +1154,7 @@ def kg_docs_upload():
 
 
 @app.post("/api/kg/docs/delete")
+@require_admin
 def kg_docs_delete():
     data = request.get_json(force=True)
     did = (data.get("id") or "").strip()
@@ -1036,6 +1171,7 @@ def kg_docs_delete():
 
 
 @app.post("/api/kg/import")
+@require_admin
 def kg_import():
     """Excel/CSV 批量导入故障案例。
 
@@ -1115,7 +1251,7 @@ def kg_import():
 
 
 if __name__ == "__main__":
-    # threaded=False：演示模式单会话，避免多线程共享 Agent 状态
+    # threaded=True + 会话级锁：多用户并发访问互不阻塞
     # HF Spaces 等容器环境通过 PORT 环境变量注入端口，并需监听 0.0.0.0
     port = int(os.environ.get("PORT", "7860"))
-    app.run(host="0.0.0.0", port=port, threaded=False)
+    app.run(host="0.0.0.0", port=port, threaded=True)

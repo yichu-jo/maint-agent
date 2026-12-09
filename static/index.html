@@ -242,6 +242,9 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
 .ver-item:last-child { border-bottom: none; }
 .ver-item .vtag { color: var(--brand2); font-weight: 600; flex-shrink: 0; }
 .ver-item .vtime { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+.stream-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.stream-chip { font-size: 11.5px; color: var(--warn); background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
+.stream-chip.done { color: var(--brand2); border-color: rgba(46,168,108,.45); }
 @media print {
   body * { visibility: hidden !important; }
   #print-area, #print-area * { visibility: visible !important; }
@@ -560,6 +563,46 @@ async function loadHistory() {
   } catch (e) { /* 忽略 */ }
 }
 
+function createStreamBotMsg() {
+  const div = document.createElement("div");
+  div.className = "msg bot";
+  const row = document.createElement("div");
+  row.className = "bot-row";
+  const body = document.createElement("div");
+  body.className = "bot-body";
+  const speak = document.createElement("button");
+  speak.className = "tts-btn";
+  speak.title = "朗读当前检修步骤";
+  speak.textContent = "🔊";
+  speak.style.display = "none";
+  row.appendChild(body);
+  row.appendChild(speak);
+  div.appendChild(row);
+  $("messages").appendChild(div);
+  return { div, body, speak };
+}
+
+function finalizeBotOutput(data, streamUi, alertShown) {
+  if (data.fsm_alert && !alertShown) addFsmAlert(data.fsm_alert);
+  const step = data.step || {};
+  if (streamUi) {
+    streamUi.body.innerHTML = mdLite(data.reply || "");
+    streamUi.speak.style.display = "";
+    streamUi.speak.onclick = () => toggleSpeak(step.text || data.reply, streamUi.speak);
+    addCites(streamUi.div, data.citations);
+  } else {
+    addMsg("bot", data.reply, step.text, data.citations);
+  }
+  speakStep(step.text);
+  addTrace(data.trace);
+  if (data.sync && data.sync.wo_no) {
+    const s = data.sync;
+    addTrace(["📥 已同步 · 工单 " + s.wo_no + (s.kg_id ? " · 知识回流 " + s.kg_id : "") + (s.parts && s.parts.length ? " · 备件 " + s.parts.join("/") : "")], true);
+  }
+  renderFsm(data.fsm);
+  refreshPanel();
+}
+
 async function send() {
   const input = $("input");
   const text = input.value.trim();
@@ -569,29 +612,95 @@ async function send() {
   addMsg("user", text);
   $("send").disabled = true;
   $("typing").style.display = "block";
+  let streamTraceEl = null;
+  let streamUi = null;
   try {
-    const resp = await fetch("/api/chat", {
+    const resp = await fetch("/api/chat/stream", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: text })
     });
-    const data = await resp.json();
-    $("typing").style.display = "none";
-    if (data.error) { addMsg("bot", "⚠ " + data.error); }
-    else {
-      if (data.fsm_alert) addFsmAlert(data.fsm_alert);   // 状态机拦截卡（强渲染，不依赖模型转述）
-      const step = data.step || {};
-      addMsg("bot", data.reply, step.text, data.citations);
-      speakStep(step.text);
-      addTrace(data.trace);
-      if (data.sync && data.sync.wo_no) {
-        const s = data.sync;
-        addTrace(["📥 已同步 · 工单 " + s.wo_no + (s.kg_id ? " · 知识回流 " + s.kg_id : "") + (s.parts && s.parts.length ? " · 备件 " + s.parts.join("/") : "")], true);
+    const ctype = resp.headers.get("Content-Type") || "";
+    if (!resp.ok || !ctype.includes("text/event-stream") || !resp.body) {
+      const data = await resp.json();
+      $("typing").style.display = "none";
+      if (data.error) addMsg("bot", "⚠ " + data.error);
+      else finalizeBotOutput(data, null, false);
+    } else {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "", accText = "", alertShown = false;
+      const toolChips = new Map();
+      const handleFrame = (raw) => {
+        if (!raw.trim()) return;
+        let evName = "message", dataLines = [];
+        for (const line of raw.split(/?
+/)) {
+          if (line.startsWith("event:")) evName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) return;
+        let ev = {};
+        try { ev = JSON.parse(dataLines.join("
+")); } catch (e) { return; }
+        if (evName === "tool_start") {
+          $("typing").style.display = "none";
+          if (!streamTraceEl) {
+            streamTraceEl = document.createElement("div");
+            streamTraceEl.className = "stream-tools";
+            $("messages").appendChild(streamTraceEl);
+          }
+          const chip = document.createElement("span");
+          chip.className = "stream-chip";
+          chip.textContent = "⏳ " + (ev.name || "tool");
+          streamTraceEl.appendChild(chip);
+          const list = toolChips.get(ev.name) || [];
+          list.push(chip);
+          toolChips.set(ev.name, list);
+          $("messages").scrollTop = $("messages").scrollHeight;
+        } else if (evName === "tool_end") {
+          const list = toolChips.get(ev.name) || [];
+          const chip = list.find(c => !c.classList.contains("done"));
+          if (chip) {
+            chip.classList.add("done");
+            chip.textContent = "✓ " + (ev.name || "tool");
+          }
+        } else if (evName === "fsm_alert") {
+          if (ev.message && !alertShown) {
+            addFsmAlert(ev.message);
+            alertShown = true;
+          }
+        } else if (evName === "token") {
+          $("typing").style.display = "none";
+          if (!streamUi) streamUi = createStreamBotMsg();
+          accText += (ev.text || "");
+          streamUi.body.innerHTML = mdLite(accText);
+          $("messages").scrollTop = $("messages").scrollHeight;
+        } else if (evName === "final") {
+          $("typing").style.display = "none";
+          if (streamTraceEl) { streamTraceEl.remove(); streamTraceEl = null; }
+          finalizeBotOutput(ev, streamUi, alertShown);
+        } else if (evName === "error") {
+          $("typing").style.display = "none";
+          if (streamTraceEl) { streamTraceEl.remove(); streamTraceEl = null; }
+          addMsg("bot", "⚠ " + (ev.error || "处理失败"));
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split(/?
+?
+/);
+        buf = parts.pop() || "";
+        for (const frame of parts) handleFrame(frame);
       }
-      renderFsm(data.fsm);
-      refreshPanel();
+      if (buf.trim()) handleFrame(buf);
+      $("typing").style.display = "none";
     }
   } catch (e) {
     $("typing").style.display = "none";
+    if (streamTraceEl) streamTraceEl.remove();
     addMsg("bot", "⚠ 网络异常：" + e.message);
   }
   $("send").disabled = false;

@@ -24,7 +24,7 @@ jobs:
           pip install pytest
       - name: 全量单元/集成测试（无需真实 API Key，LLM 一律 mock）
         run: |
-          python -m pytest test_*.py -q --tb=short
+          python -m pytest -q --tb=short
       - name: 全链路评测基线（故障匹配/检索/端到端，确定性）
         run: |
           python benchmark_full.py

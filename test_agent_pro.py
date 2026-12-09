@@ -1,0 +1,339 @@
+# -*- coding: utf-8 -*-
+"""阶段一企业化升级测试：上下文裁剪 / 备用模型 Fallback / SSE 流式 / RBAC / 上传安全 / 限流。"""
+import io
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import agent as agent_mod  # noqa: E402
+from agent import MaintAgent  # noqa: E402
+import auth as auth_hub  # noqa: E402
+from kg.graph import FaultTree  # noqa: E402
+import observability  # noqa: E402
+import webapp  # noqa: E402
+
+
+def _chunk(content=None, tool_calls=None, usage=None):
+    delta = SimpleNamespace(content=content, tool_calls=tool_calls)
+    choices = [SimpleNamespace(delta=delta)] if (content is not None or tool_calls is not None) else []
+    return SimpleNamespace(choices=choices, usage=usage)
+
+
+def _tc_delta(index, tc_id=None, name=None, arguments=None):
+    fn = SimpleNamespace(name=name, arguments=arguments) if (name is not None or arguments is not None) else None
+    return SimpleNamespace(index=index, id=tc_id, function=fn)
+
+
+def _parse_sse(raw_bytes: bytes) -> list[tuple[str, dict]]:
+    text = raw_bytes.decode("utf-8")
+    events = []
+    for frame in text.strip().split("\n\n"):
+        if not frame.strip():
+            continue
+        ev_name, data_lines = "message", []
+        for line in frame.splitlines():
+            if line.startswith("event:"):
+                ev_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+        if data_lines:
+            events.append((ev_name, json.loads("\n".join(data_lines))))
+    return events
+
+
+class ContextTrimTests(unittest.TestCase):
+    def setUp(self):
+        self.a = MaintAgent(api_key="sk-test", max_history_turns=2, max_context_chars=24000, retry_backoff=0)
+
+    def test_trim_by_turns_keeps_system_and_tool_pairs(self):
+        # 轮次 1（含工具调用对）
+        self.a.messages.append({"role": "user", "content": "第1轮报修"})
+        self.a.messages.append({
+            "role": "assistant", "content": "",
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "match_fault", "arguments": "{}"}}],
+        })
+        self.a.messages.append({"role": "tool", "tool_call_id": "c1", "content": "result-1"})
+        self.a.messages.append({"role": "assistant", "content": "第1轮回复"})
+        # 轮次 2（含工具调用对）
+        self.a.messages.append({"role": "user", "content": "第2轮跟进"})
+        self.a.messages.append({
+            "role": "assistant", "content": "",
+            "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "get_causes", "arguments": "{}"}}],
+        })
+        self.a.messages.append({"role": "tool", "tool_call_id": "c2", "content": "result-2"})
+        self.a.messages.append({"role": "assistant", "content": "第2轮回复"})
+        # 轮次 3
+        self.a.messages.append({"role": "user", "content": "第3轮确认"})
+        self.a.messages.append({"role": "assistant", "content": "第3轮回复"})
+
+        dropped = self.a._trim_messages()
+        self.assertEqual(dropped, 1)
+        self.assertEqual(self.a.messages[0]["role"], "system")
+        contents = [m.get("content") for m in self.a.messages[1:]]
+        self.assertNotIn("第1轮报修", contents)
+        self.assertNotIn("result-1", contents)
+        # 第2轮工具调用与 tool 返回必须成对完整保留
+        self.assertEqual(self.a.messages[1]["content"], "第2轮跟进")
+        self.assertEqual(self.a.messages[2]["role"], "assistant")
+        self.assertEqual(self.a.messages[3]["role"], "tool")
+        self.assertEqual(self.a.messages[3]["tool_call_id"], "c2")
+
+    def test_trim_by_char_budget_keeps_at_least_latest_turn(self):
+        a = MaintAgent(api_key="sk-test", max_history_turns=10, max_context_chars=2600, retry_backoff=0)
+        a.messages.append({"role": "user", "content": "旧问题" + "A" * 1500})
+        a.messages.append({"role": "assistant", "content": "旧回答" + "B" * 1500})
+        a.messages.append({"role": "user", "content": "新问题"})
+        a.messages.append({"role": "assistant", "content": "新回答"})
+
+        dropped = a._trim_messages()
+        self.assertEqual(dropped, 1)
+        self.assertEqual([m.get("content") for m in a.messages[1:]], ["新问题", "新回答"])
+
+
+class FallbackTests(unittest.TestCase):
+    def test_fallback_model_called_when_primary_fails(self):
+        class BrokenClient:
+            def __init__(self):
+                self.calls = 0
+                self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+            def _create(self, **kwargs):
+                self.calls += 1
+                raise TimeoutError("primary timeout")
+
+        class HealthyFallback:
+            def __init__(self):
+                self.models = []
+                self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+            def _create(self, **kwargs):
+                self.models.append(kwargs.get("model"))
+                msg = SimpleNamespace(content="备用模型回复成功", tool_calls=None)
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=msg)],
+                    usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+                )
+
+        fb = HealthyFallback()
+        a = MaintAgent(api_key="sk-test", retry_backoff=0, fallback_client=fb, fallback_model="deepseek-reasoner")
+        broken = BrokenClient()
+        a.client = broken
+
+        reply = a.chat("VMC850 报 431")
+        self.assertEqual(reply, "备用模型回复成功")
+        self.assertEqual(broken.calls, 3)
+        self.assertEqual(fb.models, ["deepseek-reasoner"])
+
+
+class ChatStreamTests(unittest.TestCase):
+    def test_chat_stream_tool_assembly_and_fsm_alert(self):
+        a = MaintAgent(api_key="sk-test", kg=FaultTree(), retry_backoff=0)
+        round_calls = {"n": 0}
+
+        def fake_create(**kwargs):
+            round_calls["n"] += 1
+            if round_calls["n"] == 1:
+                return iter([
+                    _chunk(tool_calls=[
+                        _tc_delta(0, tc_id="tc_1", name="match_fault", arguments='{"text":'),
+                        _tc_delta(1, tc_id="tc_2", name="start_checklist", arguments='{"fault_id":'),
+                        _tc_delta(2, tc_id="tc_3", name="confirm_step", arguments='{"step_no":'),
+                    ]),
+                    _chunk(tool_calls=[
+                        _tc_delta(0, arguments='"431"}'),
+                        _tc_delta(1, arguments='"F_SERVO_OVERLOAD"}'),
+                        _tc_delta(2, arguments="3}"),
+                    ]),
+                    _chunk(usage=SimpleNamespace(prompt_tokens=50, completion_tokens=20)),
+                ])
+            return iter([
+                _chunk(content="不能跳步，"),
+                _chunk(content="请先完成第 1 步。"),
+                _chunk(usage=SimpleNamespace(prompt_tokens=80, completion_tokens=15)),
+            ])
+
+        a.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+        before_calls = observability.usage_snapshot()["calls"]
+        events = list(a.chat_stream("报 431，直接做第 3 步"))
+
+        kinds = [e["type"] for e in events]
+        self.assertIn("tool_start", kinds)
+        self.assertIn("tool_end", kinds)
+        self.assertIn("fsm_alert", kinds)
+        self.assertIn("token", kinds)
+        self.assertEqual(kinds[-1], "done")
+
+        # fsm_alert 必须在最后一个 token 之前（紧随 confirm_step 拦截实时抛出）
+        self.assertLess(kinds.index("fsm_alert"), kinds.index("token"))
+        done = events[-1]
+        self.assertEqual(done["reply"], "不能跳步，请先完成第 1 步。")
+        self.assertGreaterEqual(done["ttft_ms"], 0)
+        self.assertEqual(done["rounds"], 2)
+        self.assertEqual(len(a.trace), 3)
+        self.assertEqual(a.messages[-1], {"role": "assistant", "content": "不能跳步，请先完成第 1 步。"})
+        self.assertEqual(observability.usage_snapshot()["calls"], before_calls + 2)
+
+
+class SseEndpointTests(unittest.TestCase):
+    def setUp(self):
+        webapp._RATE_LIMITER.reset()
+        self.client = webapp.app.test_client()
+
+    def tearDown(self):
+        webapp._RATE_LIMITER.reset()
+
+    def test_stream_requires_login(self):
+        r = self.client.post("/api/chat/stream", json={"message": "431"})
+        self.assertEqual(r.status_code, 302)
+
+    def test_stream_endpoint_sse_frames(self):
+        with self.client.session_transaction() as sess:
+            sess["auth"] = True
+            sess["sid"] = "sse-test"
+            sess["user"] = {"username": "worker", "role": "worker", "display_name": "张师傅"}
+
+        fake_agent = SimpleNamespace(
+            trace=[],
+            citations=[{"kind": "graph", "label": "故障图谱", "title": "伺服过载", "excerpt": "先断电"}],
+            step={"current_step": "断电验电后检查端子。", "risk_reminder": "断电验电"},
+            fsm_snapshot={"state": "in_progress", "progress": "0/3"},
+            fsm_alert=None,
+            kg=SimpleNamespace(match_fault=lambda text: None),
+            chat_stream=lambda msg: iter([
+                {"type": "tool_start", "name": "match_fault", "args": {"text": msg}},
+                {"type": "tool_end", "name": "match_fault", "preview": "ok"},
+                {"type": "token", "text": "第 1 步："},
+                {"type": "token", "text": "断电验电后检查端子。"},
+                {"type": "done", "reply": "第 1 步：断电验电后检查端子。", "ttft_ms": 12, "rounds": 2},
+            ]),
+        )
+
+        with patch.object(webapp, "get_agent", return_value=fake_agent):
+            resp = self.client.post("/api/chat/stream", json={"message": "VMC850 报 431"})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/event-stream", resp.content_type)
+        frames = _parse_sse(resp.data)
+        names = [name for name, _ in frames]
+        self.assertEqual(names, ["tool_start", "tool_end", "token", "token", "final"])
+        final = frames[-1][1]
+        self.assertEqual(final["reply"], "第 1 步：断电验电后检查端子。")
+        self.assertEqual(final["ttft_ms"], 12)
+        self.assertTrue(final["step"]["has_step"])
+        self.assertEqual(len(final["citations"]), 1)
+        self.assertEqual(final["fsm"]["progress"], "0/3")
+
+
+class SecurityHardeningTests(unittest.TestCase):
+    def setUp(self):
+        auth_hub.reset_for_test()
+        auth_hub.ensure_seed()
+        webapp._RATE_LIMITER.reset()
+        self.client = webapp.app.test_client()
+
+    def tearDown(self):
+        webapp._RATE_LIMITER.reset()
+
+    def _login_as(self, role: str):
+        with self.client.session_transaction() as sess:
+            sess["auth"] = True
+            sess["sid"] = f"sec-{role}"
+            sess["user"] = {"username": role, "role": role, "display_name": role}
+
+    def test_kg_write_endpoints_require_admin(self):
+        self._login_as("worker")
+        json_endpoints = [
+            ("/api/kg/fault/delete", {"id": "F_NOT_EXIST"}),
+            ("/api/kg/cause/save", {"fault_id": "F_NOT_EXIST", "name": "x"}),
+            ("/api/kg/cause/delete", {"id": "C_NOT_EXIST"}),
+            ("/api/kg/part/save", {"name": "x"}),
+            ("/api/kg/part/delete", {"id": "P_NOT_EXIST"}),
+            ("/api/kg/docs/delete", {"id": "D_NOT_EXIST"}),
+        ]
+        for ep, body in json_endpoints:
+            r = self.client.post(ep, json=body)
+            self.assertEqual(r.status_code, 403, f"worker 应被拦截：{ep}")
+        for ep in ("/api/kg/docs/upload", "/api/kg/import"):
+            r = self.client.post(ep, data={})
+            self.assertEqual(r.status_code, 403, f"worker 应被拦截：{ep}")
+
+        # 切到 admin 后不再返回 403
+        self._login_as("admin")
+        for ep, body in json_endpoints:
+            r = self.client.post(ep, json=body)
+            self.assertNotEqual(r.status_code, 403, f"admin 不应被拒：{ep}")
+        for ep in ("/api/kg/docs/upload", "/api/kg/import"):
+            r = self.client.post(ep, data={})
+            self.assertNotEqual(r.status_code, 403, f"admin 不应被拒：{ep}")
+
+    def test_upload_extension_whitelist_and_nosniff(self):
+        self._login_as("worker")
+        bad_html = self.client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(b"<script>alert(1)</script>"), "xss.html")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(bad_html.status_code, 400)
+
+        bad_js = self.client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(b"alert(1)"), "evil.js")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(bad_js.status_code, 400)
+
+        ok_txt = self.client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(b"hello log"), "note.txt")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(ok_txt.status_code, 200)
+        uploaded_name = ok_txt.get_json()["file"]
+        try:
+            dl = self.client.get(f"/uploads/{uploaded_name}")
+            self.assertEqual(dl.status_code, 200)
+            self.assertEqual(dl.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertIn("attachment", dl.headers.get("Content-Disposition", ""))
+            dl.close()
+        finally:
+            (webapp.UPLOAD_DIR / uploaded_name).unlink(missing_ok=True)
+
+        ok_png = self.client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(b"\x89PNG\r\n\x1a\n"), "pic.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(ok_png.status_code, 200)
+        png_name = ok_png.get_json()["file"]
+        try:
+            dl_png = self.client.get(f"/uploads/{png_name}")
+            self.assertEqual(dl_png.status_code, 200)
+            self.assertEqual(dl_png.headers.get("X-Content-Type-Options"), "nosniff")
+            dl_png.close()
+        finally:
+            (webapp.UPLOAD_DIR / png_name).unlink(missing_ok=True)
+
+    def test_chat_rate_limit_returns_429(self):
+        self._login_as("worker")
+        fake_agent = SimpleNamespace(
+            trace=[], citations=[], step=None, fsm_snapshot=None, fsm_alert=None,
+            kg=SimpleNamespace(match_fault=lambda text: None),
+            chat=lambda msg: "ok",
+        )
+        with patch.object(webapp, "CHAT_RATE_LIMIT", 2), \
+             patch.object(webapp, "get_agent", return_value=fake_agent):
+            r1 = self.client.post("/api/chat", json={"message": "1"})
+            r2 = self.client.post("/api/chat", json={"message": "2"})
+            r3 = self.client.post("/api/chat", json={"message": "3"})
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r3.status_code, 429)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

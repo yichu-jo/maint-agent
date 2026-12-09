@@ -4,6 +4,7 @@
 流程：用户输入 -> 模型规划与工具调用（可多轮）-> 汇总生成工人可读的回复。
 系统提示词内置工业风控约束：优先故障树、不确定不妄断、高危提醒、严禁编造。
 """
+import json
 import os
 import time
 from pathlib import Path
@@ -174,7 +175,10 @@ FSM_TOOLS_SCHEMA = [
 
 class MaintAgent:
     def __init__(self, api_key: str | None = None, model: str = "deepseek-chat",
-                 kg: "FaultTree | None" = None, retriever: "BM25Retriever | None" = None):
+                 kg: "FaultTree | None" = None, retriever: "BM25Retriever | None" = None,
+                 max_history_turns: int = 12, max_context_chars: int = 24000,
+                 retry_backoff: float = 1.5, fallback_client=None,
+                 fallback_model: str | None = None):
         key = api_key or _load_api_key()
         if not key:
             raise RuntimeError(
@@ -183,6 +187,16 @@ class MaintAgent:
             )
         self.client = OpenAI(api_key=key, base_url="https://api.deepseek.com")
         self.model = model
+        self.max_history_turns = max(1, int(max_history_turns))
+        self.max_context_chars = max(500, int(max_context_chars))
+        self.retry_backoff = max(0.0, float(retry_backoff))
+        self.fallback_client = fallback_client
+        self.fallback_model = fallback_model or os.environ.get("FALLBACK_MODEL", "deepseek-chat")
+        if self.fallback_client is None:
+            fb_key = os.environ.get("FALLBACK_API_KEY", "").strip()
+            if fb_key:
+                fb_url = os.environ.get("FALLBACK_BASE_URL", "").strip() or "https://api.deepseek.com"
+                self.fallback_client = OpenAI(api_key=fb_key, base_url=fb_url)
         # 知识层（图谱/文档库）可外部共享：多会话隔离对话历史，但共用同一份知识
         self.kg = kg if kg is not None else FaultTree()
         self.retriever = retriever if retriever is not None else BM25Retriever()
@@ -360,28 +374,87 @@ class MaintAgent:
             for h in hits
         ])
 
-    # ---------- 主循环 ----------
+    # ---------- 上下文治理 & 主循环 ----------
 
-    def _call_llm(self):
-        """调用 DeepSeek，网络抖动/超时自动重试（演示现场容错）；成功记账 token 用量。"""
+    def _trim_messages(self) -> int:
+        """按完整用户轮次做滑动窗口裁剪，绝不拆断 assistant(tool_calls) 与 tool 消息配对。"""
+        if len(self.messages) <= 1:
+            return 0
+        sys_msg = self.messages[0]
+        groups: list[list[dict]] = []
+        for msg in self.messages[1:]:
+            if msg.get("role") == "user" or not groups:
+                groups.append([msg])
+            else:
+                groups[-1].append(msg)
+        dropped = 0
+        while len(groups) > 1:
+            total_chars = len(json.dumps([sys_msg] + [m for g in groups for m in g], ensure_ascii=False))
+            if len(groups) <= self.max_history_turns and total_chars <= self.max_context_chars:
+                break
+            groups.pop(0)
+            dropped += 1
+        if dropped:
+            self.messages = [sys_msg] + [m for g in groups for m in g]
+        return dropped
+
+    def _create_completion(self, client, model: str, stream: bool):
+        kwargs = {
+            "model": model,
+            "messages": self.messages,
+            "tools": self.all_schemas,
+            "temperature": 0.3,
+            "timeout": 60,
+        }
+        if not stream:
+            return client.chat.completions.create(**kwargs)
+        try:
+            return client.chat.completions.create(
+                **kwargs, stream=True, stream_options={"include_usage": True}
+            )
+        except TypeError:
+            return client.chat.completions.create(**kwargs, stream=True)
+
+    def _call_llm(self, stream: bool = False):
+        """调用主模型（3 次重试）；若主模型全失败且配置了备用模型，自动切换 Fallback。"""
+        candidates = [(self.client, self.model, 3)]
+        if self.fallback_client is not None:
+            candidates.append((self.fallback_client, self.fallback_model, 2))
         last_err: Exception | None = None
-        for attempt in range(3):
-            try:
-                resp = self.client.chat.completions.create(
-                    model=self.model,
-                    messages=self.messages,
-                    tools=self.all_schemas,
-                    temperature=0.3,
-                    timeout=60,
-                )
-                observability.record_llm(getattr(resp, "usage", None))
-                return resp
-            except Exception as e:  # noqa: BLE001 - 网络类异常统一重试
-                observability.record_llm_failure()
-                last_err = e
-                if attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
-        raise RuntimeError(f"大模型调用失败（已重试 3 次）：{last_err}") from last_err
+        for client, model_name, max_attempts in candidates:
+            for attempt in range(max_attempts):
+                try:
+                    resp = self._create_completion(client, model_name, stream=stream)
+                    if not stream:
+                        observability.record_llm(getattr(resp, "usage", None))
+                    return resp
+                except Exception as e:  # noqa: BLE001 - 网络/限流类异常统一重试并触发 fallback
+                    observability.record_llm_failure()
+                    last_err = e
+                    if attempt < max_attempts - 1 and self.retry_backoff > 0:
+                        time.sleep(self.retry_backoff * (attempt + 1))
+        raise RuntimeError(f"大模型调用失败（已重试并尝试备用模型）：{last_err}") from last_err
+
+    def _finalize_fsm(self):
+        """维修完成入库后自动关闭步骤状态机，避免残留"进行中"清单。"""
+        if self.fsm and self.fsm.state == "in_progress" and any(
+                "log_repair" in t for t in self.trace[-10:]):
+            self.fsm.abort("维修完成，已入库")
+        self.fsm_snapshot = self.fsm.snapshot() if self.fsm else None
+
+    def _execute_tool(self, name: str, raw_args: str) -> tuple[dict, str]:
+        try:
+            args = json.loads(raw_args or "{}")
+            if not isinstance(args, dict):
+                args = {}
+        except json.JSONDecodeError:
+            args = {}
+        self.trace.append(f"{name}({args})")
+        if name in self.local_tools:
+            result = self.local_tools[name](**args)
+        else:
+            result = dispatch(name, args)
+        return args, result
 
     def chat(self, user_input: str, max_rounds: int = 8) -> str:
         self.citations = []
@@ -390,15 +463,12 @@ class MaintAgent:
         self.fsm_alert = None
         self.messages.append({"role": "user", "content": user_input})
         for _ in range(max_rounds):
-            resp = self._call_llm()
+            self._trim_messages()
+            resp = self._call_llm(stream=False)
             msg = resp.choices[0].message
 
             if not msg.tool_calls:
-                # 维修完成入库后自动关闭步骤状态机，避免残留"进行中"清单
-                if self.fsm and self.fsm.state == "in_progress" and any(
-                        "log_repair" in t for t in self.trace[-10:]):
-                    self.fsm.abort("维修完成，已入库")
-                self.fsm_snapshot = self.fsm.snapshot() if self.fsm else None
+                self._finalize_fsm()
                 self.messages.append({"role": "assistant", "content": msg.content})
                 return msg.content
 
@@ -408,25 +478,106 @@ class MaintAgent:
                 "tool_calls": [tc.model_dump() for tc in msg.tool_calls],
             })
             for tc in msg.tool_calls:
-                import json
-                name = tc.function.name
-                args = json.loads(tc.function.arguments or "{}")
-                self.trace.append(f"{name}({args})")
-                if name in self.local_tools:
-                    result = self.local_tools[name](**args)
-                else:
-                    result = dispatch(name, args)
+                _, result = self._execute_tool(tc.function.name, tc.function.arguments or "{}")
                 self.messages.append({
                     "role": "tool",
                     "tool_call_id": tc.id,
                     "content": result,
                 })
-        # 维修完成入库后自动关闭步骤状态机，避免残留"进行中"清单
-        if self.fsm and self.fsm.state == "in_progress" and any(
-                "log_repair" in t for t in self.trace[-10:]):
-            self.fsm.abort("维修完成，已入库")
-        self.fsm_snapshot = self.fsm.snapshot() if self.fsm else None
+        self._finalize_fsm()
         return "（已达单次任务最大工具调用轮数，请换个问法或直接联系管理员）"
+
+    def chat_stream(self, user_input: str, max_rounds: int = 8):
+        """全链路流式推理生成器：实时推送 tool_start / tool_end / fsm_alert / token / done 事件。"""
+        self.citations = []
+        self._cite_keys = set()
+        self.step = None
+        self.fsm_alert = None
+        t0 = time.perf_counter()
+        ttft_ms: int | None = None
+        self.messages.append({"role": "user", "content": user_input})
+
+        for round_idx in range(1, max_rounds + 1):
+            self._trim_messages()
+            stream_iter = self._call_llm(stream=True)
+            content_parts: list[str] = []
+            tc_map: dict[int, dict] = {}
+
+            for chunk in stream_iter:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    observability.record_llm(usage)
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = choices[0].delta
+                text_piece = getattr(delta, "content", None)
+                if text_piece:
+                    if ttft_ms is None:
+                        ttft_ms = int((time.perf_counter() - t0) * 1000)
+                    content_parts.append(text_piece)
+                    yield {"type": "token", "text": text_piece}
+                for tc_delta in (getattr(delta, "tool_calls", None) or []):
+                    idx = getattr(tc_delta, "index", 0)
+                    entry = tc_map.setdefault(idx, {
+                        "id": "", "type": "function",
+                        "function": {"name": "", "arguments": ""},
+                    })
+                    if getattr(tc_delta, "id", None):
+                        entry["id"] = tc_delta.id
+                    fn = getattr(tc_delta, "function", None)
+                    if fn is not None:
+                        if getattr(fn, "name", None):
+                            entry["function"]["name"] += fn.name
+                        if getattr(fn, "arguments", None):
+                            entry["function"]["arguments"] += fn.arguments
+
+            full_content = "".join(content_parts)
+            assembled_tcs = [tc_map[i] for i in sorted(tc_map)]
+            for i, tc in enumerate(assembled_tcs):
+                if not tc["id"]:
+                    tc["id"] = f"call_stream_{round_idx}_{i}"
+
+            if not assembled_tcs:
+                self._finalize_fsm()
+                self.messages.append({"role": "assistant", "content": full_content})
+                if ttft_ms is None:
+                    ttft_ms = int((time.perf_counter() - t0) * 1000)
+                yield {"type": "done", "reply": full_content, "ttft_ms": ttft_ms, "rounds": round_idx}
+                return
+
+            self.messages.append({
+                "role": "assistant",
+                "content": full_content,
+                "tool_calls": assembled_tcs,
+            })
+            for tc in assembled_tcs:
+                name = tc["function"]["name"]
+                raw_args = tc["function"]["arguments"]
+                try:
+                    preview_args = json.loads(raw_args or "{}")
+                    if not isinstance(preview_args, dict):
+                        preview_args = {}
+                except json.JSONDecodeError:
+                    preview_args = {}
+                yield {"type": "tool_start", "name": name, "args": preview_args}
+                prev_alert = self.fsm_alert
+                _, result = self._execute_tool(name, raw_args)
+                if self.fsm_alert and self.fsm_alert != prev_alert:
+                    yield {"type": "fsm_alert", "message": self.fsm_alert}
+                yield {"type": "tool_end", "name": name, "preview": str(result)[:120]}
+                self.messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": result,
+                })
+
+        self._finalize_fsm()
+        fallback_msg = "（已达单次任务最大工具调用轮数，请换个问法或直接联系管理员）"
+        if ttft_ms is None:
+            ttft_ms = int((time.perf_counter() - t0) * 1000)
+        yield {"type": "token", "text": fallback_msg}
+        yield {"type": "done", "reply": fallback_msg, "ttft_ms": ttft_ms, "rounds": max_rounds}
 
 
 def _load_api_key() -> str | None:
