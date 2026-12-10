@@ -294,6 +294,37 @@ class VisionTests(unittest.TestCase):
         }, content_type="multipart/form-data")
         self.assertEqual(response.status_code, 413)
 
+    def test_real_cnc_screen_payload_preserves_codes_and_uncertainties(self):
+        """实拍屏多码混出（100/750/5136）回归：原样保留识别码并给出近似/易混提示。"""
+        raw_payload = {
+            "status": "ok",
+            "note": "报警信息清晰，但屏幕右下角存在不明深色痕迹。",
+            "device": "",
+            "device_confidence": "low",
+            "alarm_codes": [
+                {"code": "100", "confidence": "high"},
+                {"code": "750", "confidence": "high"},
+                {"code": "5136", "confidence": "high"},
+            ],
+            "visible_phenomena": [{
+                "type": "other",
+                "label": "疑似屏幕表面不明痕迹",
+                "location": "屏幕右下角，软键区域上方",
+                "description": "存在一块不规则的深色痕迹，疑似污渍、水渍或屏幕玻璃破损。",
+                "confidence": "medium",
+            }],
+            "uncertainties": ["屏幕右下角深色痕迹的具体性质无法仅凭照片确定。"],
+        }
+        res = vision.normalize_result(raw_payload)
+        self.assertEqual([c["code"] for c in res["alarm_codes"]], ["100", "750", "5136"])
+        self.assertTrue(res["needs_user_confirm"])
+        hints_joined = "\n".join(res["code_hints"])
+        self.assertIn("750", hints_joined)
+        self.assertIn("751/752", hints_joined)
+        self.assertIn("100", hints_joined)
+        self.assertIn("5136", hints_joined)
+        self.assertEqual(res["visible_phenomena"][0]["label"], "疑似屏幕表面不明痕迹")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

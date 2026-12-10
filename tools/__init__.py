@@ -78,7 +78,11 @@ def log_repair(device: str, fault_desc: str, root_cause: str,
         "root_cause": root_cause, "action": action_taken,
         "status": kg_review.STATUS_PENDING,
     })
-    return f"维修记录已入库：{rid}；该案例已加入知识图谱待审核队列，供管理员确认后沉淀为图谱知识。"
+    return (
+        f"维修记录已入库：{rid}（设备 {device}｜故障：{fault_desc}｜"
+        f"确认根因：{root_cause}｜处理措施：{action_taken}｜停机 {downtime_minutes} 分钟）；"
+        "该案例已加入知识图谱待审核队列，供管理员确认后沉淀为图谱知识。"
+    )
 
 
 # ---------- 4. 月度统计 ----------
