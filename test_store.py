@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """SQLite 存储层测试：增删查 / 排序 / 迁移幂等 / 并发写安全。"""
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -11,6 +12,22 @@ import store
 
 
 class StoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        cls._old_db = store.DB_FILE
+        cls._old_conn = store._conn
+        store._conn = None
+        store.DB_FILE = Path(cls._tmpdir.name) / "maint.db"
+
+    @classmethod
+    def tearDownClass(cls):
+        if store._conn is not None:
+            store._conn.close()
+        store._conn = cls._old_conn
+        store.DB_FILE = cls._old_db
+        cls._tmpdir.cleanup()
+
     def setUp(self):
         store.reset_for_test()
         store._connect()   # 重新走一遍建表（迁移标记已清，但旧 JSON 已在首连时迁过——

@@ -55,6 +55,7 @@ EPISODE_LEN = (6, 14)  # 自然异常工况持续采样数
 _lock = threading.Lock()
 _started = False
 _persist = True
+_allow_random = True
 _readings = {dev: {} for dev in DEVICES}
 _breach = {}
 _recover = {}
@@ -81,7 +82,7 @@ def _raise_event(dev, mk, value, kind):
     lo, hi = meta["normal"]
     cmp_word = "偏低" if kind == "low" else "偏高"
     _events.insert(0, {
-        "id": f"AL-{datetime.now().strftime('%H%M%S')}-{mk[:4]}",
+        "id": f"AL-{datetime.now().strftime('%H%M%S')}-{dev}-{mk[:4]}",
         "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "device": dev, "metric": mk, "metric_label": meta["label"],
         "value": round(value, 1), "unit": meta["unit"], "kind": kind, "compare": cmp_word,
@@ -118,7 +119,7 @@ def _tick(overrides=None):
             else:
                 if ep:
                     _episode.pop(key, None)
-                elif random.random() < 0.003:  # 自然偶发异常工况（约 10 分钟一次）
+                elif _allow_random and random.random() < 0.003:  # 自然偶发异常工况（约 10 分钟一次）
                     _episode[key] = {"left": random.randint(*EPISODE_LEN), "kind": meta["dir"]}
                     _episode[key]["left"] -= 1
                 value = _normal_value(meta)
@@ -242,11 +243,12 @@ def undelivered_for(sid):
 
 
 def reset_for_test():
-    """测试用：清空状态并关闭持久化与协议层。"""
-    global _started, _persist, _readings
+    """测试用：清空状态并关闭持久化与协议层（同时关闭随机偶发波动以保证单测确定性）。"""
+    global _started, _persist, _allow_random, _readings
     with _lock:
         _started = True  # 阻止 ensure_started 起线程
         _persist = False
+        _allow_random = False
         _readings = {dev: {} for dev in DEVICES}
         _breach.clear()
         _recover.clear()

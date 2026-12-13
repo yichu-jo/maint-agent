@@ -79,8 +79,10 @@ def parse_and_alert(line: str, kg: FaultTree) -> str | None:
     ]
     if top.get("parts"):
         p = kg.get_part(top["parts"][0])
-        out.append(f"  [监控器] 可能需要备件：{p['name']}（{p['model']}）-> " +
-                   dispatch("query_parts", {"keyword": p["name"]}).splitlines()[1].strip())
+        if p:
+            res_lines = dispatch("query_parts", {"keyword": p["name"]}).splitlines()
+            detail = res_lines[1].strip() if len(res_lines) > 1 else res_lines[0].strip()
+            out.append(f"  [监控器] 可能需要备件：{p['name']}（{p['model']}）-> {detail}")
     out.append("  [监控器] " + dispatch("create_workorder", {
         "device": fault["device"], "fault_desc": fault["phenomenon"],
         "suspected_cause": top["name"], "priority": "高" if fault["severity"] == "高" else "中",

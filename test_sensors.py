@@ -19,7 +19,7 @@ class SensorSimTests(unittest.TestCase):
 
     def test_breach_two_ticks_creates_event(self):
         self._ticks(2, {("VMC850", "chuck_pressure"): 3.0})
-        evs = [e for e in sensors.events() if e["metric"] == "chuck_pressure"]
+        evs = [e for e in sensors.events() if e["device"] == "VMC850" and e["metric"] == "chuck_pressure"]
         self.assertEqual(len(evs), 1)
         self.assertEqual(evs[0]["status"], "active")
         self.assertEqual(evs[0]["metric_label"], "卡盘压力")
@@ -33,14 +33,15 @@ class SensorSimTests(unittest.TestCase):
     def test_no_duplicate_while_active(self):
         self._ticks(5, {("VMC850", "chuck_pressure"): 3.0})
         self.assertEqual(
-            len([e for e in sensors.events() if e["status"] == "active" and e["metric"] == "chuck_pressure"]),
+            len([e for e in sensors.events()
+                 if e["status"] == "active" and e["device"] == "VMC850" and e["metric"] == "chuck_pressure"]),
             1,
         )
 
     def test_recovery_resolves_event(self):
         self._ticks(2, {("VMC850", "chuck_pressure"): 3.0})
         self._ticks(3, {("VMC850", "chuck_pressure"): 5.2})  # 确定性恢复正常
-        evs = [e for e in sensors.events() if e["metric"] == "chuck_pressure"]
+        evs = [e for e in sensors.events() if e["device"] == "VMC850" and e["metric"] == "chuck_pressure"]
         self.assertEqual(evs[0]["status"], "resolved")
 
     def test_inject_triggers_alert(self):
@@ -49,7 +50,7 @@ class SensorSimTests(unittest.TestCase):
         # 注入后异常工况持续 8~12 个采样，前 2 次必越限
         for _ in range(3):
             sensors._tick()
-        evs = [e for e in sensors.events() if e["metric"] == "lube_pressure"]
+        evs = [e for e in sensors.events() if e["device"] == "VMC650" and e["metric"] == "lube_pressure"]
         self.assertEqual(len(evs), 1)
         self.assertEqual(evs[0]["device"], "VMC650")
         self.assertIn("偏低", evs[0]["question"])
@@ -75,11 +76,12 @@ class SensorSimTests(unittest.TestCase):
 
     def test_ck6140_dynamic_ask_prompt(self):
         self.assertEqual(sensors.undelivered_for("session-ck-001"), [])
-        self._ticks(2, {("CK6140", "chuck_pressure"): 2.8})
+        self._ticks(2, {("CK6140", "chuck_pressure"): 2.8, ("VMC850", "chuck_pressure"): 2.9})
         pushed = sensors.undelivered_for("session-ck-001")
-        self.assertEqual(len(pushed), 1)
-        self.assertEqual(pushed[0]["device"], "CK6140")
-        self.assertEqual(pushed[0]["ask"], "CK6140 卡盘压力偏低，帮我排查原因")
+        self.assertEqual(len(pushed), 2)
+        self.assertEqual(len({e["id"] for e in pushed}), 2)
+        ck = next(e for e in pushed if e["device"] == "CK6140")
+        self.assertEqual(ck["ask"], "CK6140 卡盘压力偏低，帮我排查原因")
 
 
 if __name__ == "__main__":

@@ -66,6 +66,28 @@ def _migrate_once(key: str, do_import) -> None:
     conn.commit()
 
 
+_PARTS_SEED_VER = "1.30"
+
+
+def _ensure_parts_seeded(conn: sqlite3.Connection) -> None:
+    """增量同步内置备件台账新条目（通过 ext_meta 幂等标记，不覆盖现有库存与删改）。"""
+    row = conn.execute("SELECT value FROM ext_meta WHERE key = 'parts_seed_ver'").fetchone()
+    if row and row[0] == _PARTS_SEED_VER:
+        return
+    if PARTS_JSON.exists():
+        try:
+            for p in json.loads(PARTS_JSON.read_text(encoding="utf-8")).get("parts", []):
+                pid = p.get("id")
+                if pid:
+                    conn.execute("INSERT OR IGNORE INTO parts(pid, data) VALUES(?,?)",
+                                 (pid, json.dumps(p, ensure_ascii=False)))
+        except Exception:  # noqa: BLE001
+            pass
+    conn.execute("INSERT OR REPLACE INTO ext_meta(key, value) VALUES('parts_seed_ver', ?)",
+                 (_PARTS_SEED_VER,))
+    conn.commit()
+
+
 def _migrate_legacy():
     """旧 JSON 数据一次性迁入（原文件保留为冷备份，此后只读写 SQLite）。"""
     def import_workorders():
@@ -116,6 +138,7 @@ def _migrate_legacy():
     _migrate_once("legacy_repairs", import_repairs)
     _migrate_once("legacy_parts", import_parts)
     _migrate_once("legacy_conv_parts", import_conv_parts)
+    _ensure_parts_seeded(_conn)
     _ensure_pending_migrated(_conn)
 
 

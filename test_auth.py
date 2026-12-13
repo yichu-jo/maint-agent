@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """用户体系测试：账号创建 / 密码哈希校验 / 角色播种 / secret_key 持久化。"""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,25 @@ import auth
 
 
 class AuthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        cls._old_db = auth.USERS_DB
+        cls._old_sk = auth.SECRET_KEY_FILE
+        cls._old_conn = auth._conn
+        auth._conn = None
+        auth.USERS_DB = Path(cls._tmpdir.name) / "users.db"
+        auth.SECRET_KEY_FILE = Path(cls._tmpdir.name) / ".secret_key"
+
+    @classmethod
+    def tearDownClass(cls):
+        if auth._conn is not None:
+            auth._conn.close()
+        auth._conn = cls._old_conn
+        auth.USERS_DB = cls._old_db
+        auth.SECRET_KEY_FILE = cls._old_sk
+        cls._tmpdir.cleanup()
+
     def setUp(self):
         auth.reset_for_test()
         auth.ensure_seed()

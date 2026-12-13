@@ -231,12 +231,23 @@ class SseEndpointTests(unittest.TestCase):
 
 class SecurityHardeningTests(unittest.TestCase):
     def setUp(self):
+        import tempfile
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._old_users_db = auth_hub.USERS_DB
+        self._old_auth_conn = auth_hub._conn
+        auth_hub._conn = None
+        auth_hub.USERS_DB = Path(self._tmpdir.name) / "users.db"
         auth_hub.reset_for_test()
         auth_hub.ensure_seed()
         webapp._RATE_LIMITER.reset()
         self.client = webapp.app.test_client()
 
     def tearDown(self):
+        if auth_hub._conn is not None:
+            auth_hub._conn.close()
+        auth_hub._conn = self._old_auth_conn
+        auth_hub.USERS_DB = self._old_users_db
+        self._tmpdir.cleanup()
         webapp._RATE_LIMITER.reset()
 
     def _login_as(self, role: str):

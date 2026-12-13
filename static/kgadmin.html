@@ -296,6 +296,7 @@ function esc(s) { return escapeHtml(String(s == null ? "" : s)); }
 let kgData = null, kgVersions = [], kgDocs = [], kgSnapshots = [];
 let kgPos = {};   // id -> {x,y,w,h}
 let kgDrag = null;
+let kgJustDragged = false;
 let kgFold = new Set();   // 已折叠的故障 id（图谱自动刷新后仍保留折叠状态）
 let kgFilter = "";       // 设备筛选（"" = 全部设备）
 let kgVB = null;         // 当前 viewBox（缩放/平移状态）
@@ -450,7 +451,11 @@ function buildGraph() {
     }
     g.style.transform = `translate(${n.x}px,${n.y}px)`;
     g.addEventListener("mousedown", ev => startDrag(ev, n));
-    g.addEventListener("click", () => { if (!kgDrag) editNode(n.type, n.id); });
+    g.addEventListener("click", () => {
+      if (kgJustDragged) return;
+      if (n.type === "device") { setFilter(kgFilter === n.label ? "" : n.label); return; }
+      editNode(n.type, n.id);
+    });
     gNode.appendChild(g);
   });
   svg.appendChild(gNode);
@@ -567,8 +572,11 @@ function startDrag(ev, node) {
     return p.matrixTransform(kgSvg().getScreenCTM().inverse());
   };
   const cur = toSvg(ev.clientX, ev.clientY);
-  kgDrag = { node, dx: cur.x - node.x, dy: cur.y - node.y };
+  kgJustDragged = false;
+  kgDrag = { node, dx: cur.x - node.x, dy: cur.y - node.y, cx: ev.clientX, cy: ev.clientY, moved: false };
   const move = e => {
+    if (!kgDrag.moved && Math.hypot(e.clientX - kgDrag.cx, e.clientY - kgDrag.cy) < 4) return;
+    kgDrag.moved = true;
     const q = toSvg(e.clientX, e.clientY);
     node.x = Math.max(0, q.x - kgDrag.dx);
     node.y = Math.max(0, q.y - kgDrag.dy);
@@ -579,7 +587,9 @@ function startDrag(ev, node) {
   const up = () => {
     document.removeEventListener("mousemove", move);
     document.removeEventListener("mouseup", up);
-    setTimeout(() => { kgDrag = null; }, 0);
+    kgJustDragged = Boolean(kgDrag && kgDrag.moved);
+    kgDrag = null;
+    if (kgJustDragged) setTimeout(() => { kgJustDragged = false; }, 0);
   };
   document.addEventListener("mousemove", move);
   document.addEventListener("mouseup", up);

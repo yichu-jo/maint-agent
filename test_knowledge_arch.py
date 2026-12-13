@@ -79,12 +79,21 @@ class FsmInfoHidingAndGuardTests(unittest.TestCase):
 
 class BayesReinforceAndSnapshotTests(unittest.TestCase):
     def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmpdir.name)
+        self.orig_db = store.DB_FILE
+        self.orig_store_conn = store._conn
+        store._conn = None
+        store.DB_FILE = tmp / "maint.db"
+        self.orig_users_db = auth_hub.USERS_DB
+        self.orig_auth_conn = auth_hub._conn
+        auth_hub._conn = None
+        auth_hub.USERS_DB = tmp / "users.db"
         store.reset_for_test()
         auth_hub.reset_for_test()
         auth_hub.ensure_seed()
         webapp._RATE_LIMITER.reset()
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.tmp_kg = Path(self.tmpdir.name) / "fault_tree.json"
+        self.tmp_kg = tmp / "fault_tree.json"
         shutil.copy2(kg_graph.KG_PATH, self.tmp_kg)
         self.orig_kg_path = kg_graph.KG_PATH
         kg_graph.KG_PATH = self.tmp_kg
@@ -97,7 +106,14 @@ class BayesReinforceAndSnapshotTests(unittest.TestCase):
         webapp._KG = None
         webapp._RETRIEVER = None
         webapp._AGENTS.clear()
-        store.reset_for_test()
+        if store._conn is not None:
+            store._conn.close()
+        store._conn = self.orig_store_conn
+        store.DB_FILE = self.orig_db
+        if auth_hub._conn is not None:
+            auth_hub._conn.close()
+        auth_hub._conn = self.orig_auth_conn
+        auth_hub.USERS_DB = self.orig_users_db
         webapp._RATE_LIMITER.reset()
         self.tmpdir.cleanup()
 
@@ -203,10 +219,19 @@ class BayesReinforceAndSnapshotTests(unittest.TestCase):
 
 class SqliteQueueAndRagReloadTests(unittest.TestCase):
     def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.orig_db = store.DB_FILE
+        self.orig_conn = store._conn
+        store._conn = None
+        store.DB_FILE = Path(self.tmpdir.name) / "maint.db"
         store.reset_for_test()
 
     def tearDown(self):
-        store.reset_for_test()
+        if store._conn is not None:
+            store._conn.close()
+        store._conn = self.orig_conn
+        store.DB_FILE = self.orig_db
+        self.tmpdir.cleanup()
 
     def test_concurrent_enqueue_and_dedup(self):
         def worker(tid):

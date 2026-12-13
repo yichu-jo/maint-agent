@@ -906,6 +906,7 @@ async function refreshPanel() {
 function renderDevices() {
   const d = panelData;
   const set = new Set();
+  ((d.kg && d.kg.meta && d.kg.meta.devices) || []).forEach(dev => dev && set.add(dev));
   Object.values((d.kg && d.kg.faults) || {}).forEach(f => f.device && set.add(f.device));
   d.orders.forEach(o => o["设备"] && set.add(o["设备"]));
   d.repairs.forEach(r => r.device && set.add(r.device));
@@ -914,7 +915,7 @@ function renderDevices() {
   set.delete("未指定设备");
   const devices = [...set].sort();
   const pills = ["全部", ...devices].map(name =>
-    `<button class="dev-pill${deviceFilter === name ? " active" : ""}" onclick="switchDevice('${name}')">${name}</button>`
+    `<button class="dev-pill${deviceFilter === name ? " active" : ""}" onclick="switchDevice('${escapeHtml(name)}')">${escapeHtml(name)}</button>`
   ).join("");
   $("devbar").innerHTML = '<span class="dev-label">机型：</span>' + pills;
 }
@@ -1029,9 +1030,9 @@ function renderRepairs(repairs) {
   const list = repairs.filter(r => devMatch(r.device));
   el.innerHTML += `<h3 style="font-size:13px;color:var(--muted);margin:16px 0 10px">维修台账（最新在前）</h3>` +
     (list.length ? list.map(r => `
-    <div class="row-card"><div class="head"><b>${r.id}</b><span class="tag">${r.date}</span></div>
-      <div class="kv">${r.device}｜${r.fault}<br>根因：${r.root_cause}<br>处置：${r.action}｜停机 ${r.downtime_minutes} 分钟</div>
-    </div>`).join("") : `<div class="empty">${deviceFilter === "全部" ? "暂无记录" : deviceFilter + " 暂无维修台账"}</div>`);
+    <div class="row-card"><div class="head"><b>${escapeHtml(r.id || "")}</b><span class="tag">${escapeHtml(r.date || "")}</span></div>
+      <div class="kv">${escapeHtml(r.device || "")}｜${escapeHtml(r.fault || "")}<br>根因：${escapeHtml(r.root_cause || "")}<br>处置：${escapeHtml(r.action || "")}｜停机 ${r.downtime_minutes || 0} 分钟</div>
+    </div>`).join("") : `<div class="empty">${deviceFilter === "全部" ? "暂无记录" : escapeHtml(deviceFilter) + " 暂无维修台账"}</div>`);
 }
 
 function renderPending(pending) {

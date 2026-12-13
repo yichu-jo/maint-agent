@@ -284,7 +284,8 @@ class MaintAgent:
         if not causes:
             return f"图谱中不存在故障 {fault_id}，无法生成步骤清单。"
         cause = next((c for c in causes if c["id"] == cause_id), None) or causes[0]
-        self.fsm = build_from_cause(fault_id, cause, cause_id=cause["id"])
+        fault_dev = (self.kg.faults.get(fault_id) or {}).get("device", "")
+        self.fsm = build_from_cause(fault_id, cause, device=fault_dev, cause_id=cause["id"])
         cur = self.fsm.current()
         self._cite({
             "kind": "graph",

@@ -155,7 +155,7 @@ TOOLS_SCHEMA = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "device": {"type": "string", "description": "设备型号，如 VMC850"},
+                    "device": {"type": "string", "description": "设备型号，如 VMC850、VMC650、CK6140"},
                     "fault_desc": {"type": "string", "description": "故障描述"},
                     "suspected_cause": {"type": "string", "description": "初步判断的原因"},
                     "priority": {"type": "string", "enum": ["高", "中", "低"], "description": "工单优先级"},

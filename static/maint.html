@@ -380,7 +380,7 @@ function renderChecklist(ck) {
     return `<div class="check-item${checked ? " done" : ""}">
       <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleCheck('${it.id}', this.checked)">
       <div class="ci-body">
-        <div class="ci-main"><b style="font-size:11px;color:${it.device === "VMC850" ? "#5a7ba6" : "var(--warn)"}">${esc(it.device)}</b> ${esc(it.item)}</div>
+        <div class="ci-main"><b style="font-size:11px;color:${({ VMC850: "#5a7ba6", CK6140: "#a67b5a" })[it.device] || "var(--warn)"}">${esc(it.device)}</b> ${esc(it.item)}</div>
         <div class="tip">提示：${esc(it.tip)}</div>
         <div class="meta">
           <button class="up-btn" onclick="uploadPhoto('${it.id}')">📷 ${checked && it.photo ? "换照片" : "传现场照片"}</button>

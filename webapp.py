@@ -1157,8 +1157,21 @@ def kg_rollback():
     return jsonify({"ok": True, "version": new_ver, "rolled_back_to": version})
 
 
-def _split_codes(text: str) -> list[str]:
-    return [w.strip() for w in re.split(r"[,，、/;；\s]+", text or "") if w.strip()]
+def _split_codes(text) -> list[str]:
+    if isinstance(text, (list, tuple)):
+        text = " ".join(str(x) for x in text)
+    return [w.strip() for w in re.split(r"[,，、/;；\s]+", str(text or "")) if w.strip()]
+
+
+def _ensure_meta_device(kg, device: str) -> None:
+    """将有效的新设备型号自动纳入 meta.devices，保证图谱视图与下拉列表同步显示。"""
+    dev = (device or "").strip()
+    if not dev or dev == "未指定设备":
+        return
+    meta = kg.data.setdefault("meta", {})
+    devs = meta.setdefault("devices", [])
+    if dev not in devs:
+        devs.append(dev)
 
 
 @app.post("/api/kg/fault/save")
@@ -1169,10 +1182,11 @@ def kg_fault_save():
     if not name:
         return jsonify({"error": "故障名称不能为空"}), 400
     kg = _shared_knowledge()[0]
+    default_dev = ((kg.data.get("meta") or {}).get("devices") or ["VMC850"])[0]
     fid = (data.get("id") or "").strip()
     fields = {
         "name": name,
-        "device": (data.get("device") or "VMC850").strip(),
+        "device": (data.get("device") or default_dev).strip() or default_dev,
         "alarm_codes": _split_codes(data.get("alarm_codes") or ""),
         "phenomenon": (data.get("phenomenon") or "").strip(),
         "severity": (data.get("severity") or "中").strip(),
@@ -1181,8 +1195,11 @@ def kg_fault_save():
     tags = _split_codes(data.get("tags") or "")
     if tags:
         fields["tags"] = tags
+    _ensure_meta_device(kg, fields["device"])
     if fid and fid in kg.faults:
         kg.faults[fid].update(fields)
+        if not tags and "tags" in data:
+            kg.faults[fid].pop("tags", None)
         action = f"更新故障节点 {name}"
     else:
         fid = f"F_CUSTOM_{len([k for k in kg.faults if k.startswith('F_CUSTOM')]) + 1:03d}"
@@ -1222,8 +1239,12 @@ def kg_cause_save():
         return jsonify({"error": f"未找到故障 {fault_id}"}), 404
     if not name:
         return jsonify({"error": "诱因名称不能为空"}), 400
-    steps = [ln.strip() for ln in (data.get("check_steps") or "").splitlines() if ln.strip()]
-    parts = [p.strip() for p in (data.get("parts") or []) if p.strip() and p.strip() in kg.parts]
+    raw_steps = data.get("check_steps") or ""
+    if isinstance(raw_steps, (list, tuple)):
+        steps = [str(ln).strip() for ln in raw_steps if str(ln).strip()]
+    else:
+        steps = [ln.strip() for ln in str(raw_steps).splitlines() if ln.strip()]
+    parts = [str(p).strip() for p in (data.get("parts") or []) if str(p).strip() and str(p).strip() in kg.parts]
     cid = (data.get("id") or "").strip()
     fields = {
         "name": name,
@@ -1394,7 +1415,9 @@ def kg_import():
         if not fault_name:
             skipped += 1
             continue
-        device = get("设备") or "VMC850"
+        default_dev = ((kg.data.get("meta") or {}).get("devices") or ["VMC850"])[0]
+        device = get("设备") or default_dev
+        _ensure_meta_device(kg, device)
         fid = next((k for k, v in kg.faults.items()
                     if v["name"] == fault_name and v.get("device") == device), None)
         if not fid:
