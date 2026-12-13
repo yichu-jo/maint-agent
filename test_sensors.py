@@ -73,6 +73,14 @@ class SensorSimTests(unittest.TestCase):
         self.assertEqual(item["label"], "卡盘压力")
         self.assertEqual(item["unit"], "bar")
 
+    def test_ck6140_dynamic_ask_prompt(self):
+        self.assertEqual(sensors.undelivered_for("session-ck-001"), [])
+        self._ticks(2, {("CK6140", "chuck_pressure"): 2.8})
+        pushed = sensors.undelivered_for("session-ck-001")
+        self.assertEqual(len(pushed), 1)
+        self.assertEqual(pushed[0]["device"], "CK6140")
+        self.assertEqual(pushed[0]["ask"], "CK6140 卡盘压力偏低，帮我排查原因")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

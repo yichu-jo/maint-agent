@@ -241,6 +241,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button class="btn" onclick="injectDemo('VMC850','chuck_pressure')">▶ 模拟：VMC850 卡盘压力异常</button>
       <button class="btn" onclick="injectDemo('VMC650','lube_pressure')">▶ 模拟：VMC650 润滑压力异常</button>
+      <button class="btn" onclick="injectDemo('CK6140','chuck_pressure')">▶ 模拟：CK6140 卡盘压力异常</button>
       <button class="btn" onclick="injectDemo('VMC850','spindle_temp')">▶ 模拟：VMC850 主轴温升</button>
       <span id="inject-tip" class="page-sub"></span>
     </div>
@@ -262,7 +263,7 @@ async function loadDashboard() {
     const d = await fetch("/api/dashboard").then(r => r.json());
     const s = d.devices.status;
     $("stat-devices").innerHTML = `
-      <div class="stat-card"><div class="label">设备总数</div><div class="num">${d.devices.total}</div><div class="sub">在册加工中心</div></div>
+      <div class="stat-card"><div class="label">设备总数</div><div class="num">${d.devices.total}</div><div class="sub">在册数控机床（车 / 铣）</div></div>
       <div class="stat-card ok"><div class="label">在线</div><div class="num">${s["在线"] || 0}</div><div class="sub">正常运行</div></div>
       <div class="stat-card"><div class="label">离线</div><div class="num">${s["离线"] || 0}</div><div class="sub">计划停机 / 未联网</div></div>
       <div class="stat-card warn"><div class="label">预警设备</div><div class="num">${s["预警"] || 0}</div><div class="sub">需尽快点检</div></div>

@@ -41,7 +41,10 @@ _SPEC_CODE_PAT = re.compile(
     r"BT\d{2}"
     r")(?![A-Za-z0-9-])"
 )
-_SAFE_CODE_ALLOWLIST = {"VMC850", "VMC650", "V-READY", "API", "FSM"}
+_SAFE_CODE_ALLOWLIST = {
+    "VMC850", "VMC650", "CK6140", "V-READY", "API", "FSM",
+    *(str(d).upper() for d in (FaultTree().data.get("meta", {}).get("devices") or [])),
+}
 
 
 def _norm_token(s: str) -> str:

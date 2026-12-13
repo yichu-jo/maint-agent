@@ -49,6 +49,16 @@ class FaultMatchTests(unittest.TestCase):
     def test_no_match_returns_none(self):
         self.assertIsNone(self.kg.match_fault("打印机卡纸"))
 
+    def test_ck6140_lathe_faults_and_attribution(self):
+        for fid in ("F_TURRET_INDEX", "F_CHUCK_CLAMP", "F_TAILSTOCK_QUILL", "F_THREAD_PITCH"):
+            self.assertEqual(self.kg.faults[fid]["device"], "CK6140")
+        hit1 = self.kg.match_fault("CK6140 数控车床尾座顶紧压力不足，顶尖松动抖动")
+        self.assertIsNotNone(hit1)
+        self.assertEqual(hit1["id"], "F_TAILSTOCK_QUILL")
+        hit2 = self.kg.match_fault("CK6140 车削螺纹乱扣，螺距不稳定")
+        self.assertIsNotNone(hit2)
+        self.assertEqual(hit2["id"], "F_THREAD_PITCH")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

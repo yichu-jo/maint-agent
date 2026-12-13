@@ -10,6 +10,8 @@
     {"id": "SP-007", "name": "丝杠支撑轴承", "model": "7014C 角接触球轴承", "stock": 3, "location": "备件柜A-4", "price_note": "约95元/个"},
     {"id": "SP-008", "name": "气源三联件滤芯", "model": "AC 系列滤芯 5μm", "stock": 5, "location": "备件柜B-1", "price_note": "约25元/个"},
     {"id": "SP-009", "name": "冷却泵", "model": "单相离心泵 AB-50", "stock": 1, "location": "备件柜B-2", "price_note": "约260元/台"},
-    {"id": "SP-010", "name": "抗磨液压油", "model": "L-HM 46", "stock": 4, "location": "油品区C-1", "price_note": "约85元/18L"}
+    {"id": "SP-010", "name": "抗磨液压油", "model": "L-HM 46", "stock": 4, "location": "油品区C-1", "price_note": "约85元/18L"},
+    {"id": "SP-011", "name": "莫氏回转顶尖", "model": "MT4 高速精密回转顶尖", "stock": 2, "location": "车床备件柜C-2", "price_note": "约320元/支"},
+    {"id": "SP-012", "name": "主轴编码器同步带", "model": "HTD3M 闭环橡胶同步齿形带", "stock": 3, "location": "车床备件柜C-3", "price_note": "约65元/条"}
   ]
 }

@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from agent import MaintAgent  # noqa: E402
 import auth as auth_hub  # noqa: E402
+from case_parse import extract_device_model  # noqa: E402
 from fsm import StepFSM  # noqa: E402
 import observability  # noqa: E402
 import store  # noqa: E402
@@ -407,8 +408,9 @@ def page_kgadmin():
 # ---------- 对话 ----------
 
 def _extract_device(text: str) -> str:
-    m = re.search(r"VMC-?\s?(\d{3})", text)
-    return f"VMC{m.group(1)}" if m else "未指定设备"
+    known = (_shared_knowledge()[0].data.get("meta") or {}).get("devices")
+    model, _, _ = extract_device_model(text, known)
+    return model or "未指定设备"
 
 
 def _collect_part_names(agent: MaintAgent, fault_id: str | None) -> list[str]:
@@ -886,6 +888,7 @@ CHECKLIST_ITEMS = [
     {"id": "CK4", "device": "VMC850", "item": "电柜风扇运转正常、滤网无堵塞", "tip": "滤网发黑按需更换滤芯"},
     {"id": "CK5", "device": "VMC650", "item": "切削液浓度 5%~8%", "tip": "用浓度计测量，不足时补加原液"},
     {"id": "CK6", "device": "VMC650", "item": "排屑器运行顺畅、无卡滞", "tip": "卡滞时先停机断电再清理"},
+    {"id": "CK7", "device": "CK6140", "item": "液压卡盘夹紧压力与电动刀架锁紧正常", "tip": "卡盘压力不稳或刀架未锁紧严禁启动主轴"},
 ]
 
 

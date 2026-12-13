@@ -6,6 +6,8 @@
     { "id": "VMC850-03", "model": "VMC850", "status": "故障", "issue": "X03 伺服过载，维修中", "work_hours": 15620 },
     { "id": "VMC650-01", "model": "VMC650", "status": "预警", "issue": "主轴温度偏高，建议点检", "work_hours": 11025 },
     { "id": "VMC650-02", "model": "VMC650", "status": "在线", "work_hours": 6840 },
-    { "id": "VMC650-03", "model": "VMC650", "status": "离线", "issue": "计划停机检修", "work_hours": 15200 }
+    { "id": "VMC650-03", "model": "VMC650", "status": "离线", "issue": "计划停机检修", "work_hours": 15200 },
+    { "id": "CK6140-01", "model": "CK6140", "status": "在线", "work_hours": 8420 },
+    { "id": "CK6140-02", "model": "CK6140", "status": "预警", "issue": "电动刀架偶发转位迟缓，建议点检", "work_hours": 13150 }
   ]
 }

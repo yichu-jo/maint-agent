@@ -236,7 +236,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
         <div id="maint-tasks"></div>
         <div id="task-form" class="form-grid" style="display:none">
           <div><label>保养项目 *</label><input id="tf-name" placeholder="如：主轴润滑"></div>
-          <div><label>设备</label><select id="tf-device"><option>VMC850</option><option>VMC650</option></select></div>
+          <div><label>设备</label><select id="tf-device"><option>VMC850</option><option>VMC650</option><option>CK6140</option></select></div>
           <div><label>周期（天）</label><input id="tf-cycle" type="number" value="30" min="1"></div>
           <div><label>责任人</label><input id="tf-owner" placeholder="如：张工"></div>
           <div class="full"><label>上次执行日</label><input id="tf-last" type="date"></div>
@@ -266,11 +266,20 @@ let maintTasks = [], maintHist = [];
 
 async function loadMaint() {
   try {
-    const [tasks, hist, ck] = await Promise.all([
+    const [tasks, hist, ck, kg] = await Promise.all([
       fetch("/api/maint/tasks").then(r => r.json()),
       fetch("/api/maint/history").then(r => r.json()),
       fetch("/api/maint/checklist").then(r => r.json()),
+      fetch("/api/kg").then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
+    const devs = (kg && kg.meta && Array.isArray(kg.meta.devices) && kg.meta.devices.length)
+      ? kg.meta.devices
+      : ["VMC850", "VMC650", "CK6140"];
+    const sel = $("tf-device");
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = devs.map(d => `<option value="${esc(d)}"${d === prev ? " selected" : ""}>${esc(d)}</option>`).join("");
+    }
     maintTasks = tasks; maintHist = hist;
     renderCalendar(tasks);
     renderTasks(tasks);

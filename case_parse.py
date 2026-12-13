@@ -22,7 +22,45 @@ RECOVER_PAT = re.compile(r"试机正常|已恢复|恢复正常|运行正常|不�
 DOC_ID_PAT = re.compile(r"[A-Z]{1,4}-\d{3,}(?:-\d{3,})?")
 # 报警码：字母开头 2-4 位数字（X03/AL751）或 3-4 位纯数字（431/5067），按边界防子串误命中
 CODE_PAT = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3}\d{2,4}|\d{3,4})(?![A-Za-z0-9])")
-DEVICE_PAT = re.compile(r"VMC-?\s?(\d{3})")
+DEFAULT_KNOWN_DEVICES = ("VMC850", "VMC650", "CK6140")
+GENERIC_DEVICE_PAT = re.compile(
+    r"(?<![A-Za-z0-9])(VMC|HMC|CK|TCK|CJK)-?\s?(\d{2,4}[A-Z]?)(?![A-Za-z0-9])",
+    re.I,
+)
+
+
+def extract_device_model(
+    text: str,
+    known_devices: list[str] | tuple[str, ...] | None = None,
+) -> tuple[str, str, str]:
+    """从文本中动态识别设备型号，返回 (规范化型号, 字母前缀, 数字段)。
+
+    优先按图谱 meta.devices 配置动态匹配（兼容连字符/空格，如 CK-6140 / vmc 650 / CK6140-01），
+    未命中配置时回退通用机床型号规则（VMC/HMC/CK/TCK/CJK），新增机型改配置即可零代码生效。
+    """
+    if not text:
+        return "", "", ""
+    s = str(text)
+    candidates = list(known_devices or DEFAULT_KNOWN_DEVICES)
+    for dev in candidates:
+        clean = str(dev or "").strip()
+        if not clean:
+            continue
+        m_dev = re.match(r"^([A-Za-z]+)[-_\s]*(\d+[A-Za-z0-9]*)$", clean)
+        if m_dev:
+            prefix, tail = m_dev.group(1), m_dev.group(2)
+            pat = rf"(?<![A-Za-z0-9]){re.escape(prefix)}-?\s?{re.escape(tail)}(?![A-Za-z0-9])"
+            if re.search(pat, s, re.I):
+                return f"{prefix.upper()}{tail.upper()}", prefix.upper(), re.sub(r"\D", "", tail)
+        elif re.search(rf"(?<![A-Za-z0-9]){re.escape(clean)}(?![A-Za-z0-9])", s, re.I):
+            return clean.upper(), re.sub(r"[^A-Za-z]", "", clean).upper(), re.sub(r"\D", "", clean)
+
+    m_gen = GENERIC_DEVICE_PAT.search(s)
+    if m_gen:
+        prefix = m_gen.group(1).upper()
+        tail = m_gen.group(2).upper()
+        return f"{prefix}{tail}", prefix, re.sub(r"\D", "", tail)
+    return "", "", ""
 
 
 def split_sentences(text: str) -> list[str]:
@@ -34,23 +72,33 @@ def split_sentences(text: str) -> list[str]:
 
 def parse_case(record: dict, kg) -> dict:
     """解析一条维修记录，产出规则层线索。kg 为 FaultTree 实例（只读使用）。"""
+    known_devs = ((getattr(kg, "data", None) or {}).get("meta") or {}).get("devices") or DEFAULT_KNOWN_DEVICES
     device_raw = str(record.get("device") or "")
-    m = DEVICE_PAT.search(device_raw) or DEVICE_PAT.search(str(record.get("fault") or ""))
-    device = f"VMC{m.group(1)}" if m else (device_raw.strip() or "未指定设备")
-
     fault_text = str(record.get("fault") or "")
+    dev_model, _, dev_digits = extract_device_model(device_raw, known_devs)
+    if not dev_model:
+        dev_model, _, dev_digits = extract_device_model(fault_text, known_devs)
+    device = dev_model or (device_raw.strip() or "未指定设备")
+
     cause_text = str(record.get("root_cause") or "")
     action_text = str(record.get("action") or "")
     full_text = "；".join(x for x in (device_raw, fault_text, cause_text, action_text) if x)
 
-    # 报警码：全文抽取（先剔除单据号，再排除设备号本身），对照图谱标注哪些是"已知码"
+    # 报警码：全文抽取（先剔除单据号，再排除设备型号本身），对照图谱标注哪些是"已知码"
     scan_text = DOC_ID_PAT.sub(" ", full_text)
-    device_digits = m.group(1) if m else ""
+    known_upper = {re.sub(r"[-_\s]", "", str(d)).upper() for d in known_devs if d}
+    known_digits = {re.sub(r"\D", "", str(d)) for d in known_devs if len(re.sub(r"\D", "", str(d))) >= 3}
     codes = []
     for m2 in CODE_PAT.finditer(scan_text):
         c = m2.group(1).upper()
-        if c.startswith("VMC") or (device_digits and device_digits in c):
-            continue   # 设备型号（VMC850/850）不是报警码
+        if (
+            c in known_upper
+            or (dev_model and c == dev_model.upper())
+            or (dev_digits and c == dev_digits)
+            or c in known_digits
+            or GENERIC_DEVICE_PAT.fullmatch(c)
+        ):
+            continue   # 设备型号（VMC850/850、CK6140/6140 等）不是报警码
         codes.append(c)
     codes = list(dict.fromkeys(codes))[:10]
     known_codes = {code: fid for fid, f in kg.faults.items() for code in f.get("alarm_codes", [])}

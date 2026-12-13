@@ -11,6 +11,7 @@ import json
 import math
 import os
 import random
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ METRICS = {
 DEVICES = {
     "VMC850": ["chuck_pressure", "spindle_temp", "spindle_speed"],
     "VMC650": ["lube_pressure", "cool_temp", "spindle_temp"],
+    "CK6140": ["chuck_pressure", "lube_pressure", "spindle_temp"],
 }
 
 TICK = 3             # 采样周期（秒）
@@ -88,7 +90,7 @@ def _raise_event(dev, mk, value, kind):
         "question": (f"我持续监测 {dev} 的传感器数据，发现 {meta['label']}明显{cmp_word}"
                      f"（当前 {round(value, 1)} {meta['unit']}，正常 {lo}–{hi} {meta['unit']}）。"
                      f"{meta['hint']}。需要我带你一步步排查吗？"),
-        "ask": meta["ask"].replace("VMC850", dev).replace("VMC650", dev),
+        "ask": re.sub(r"^[A-Za-z0-9-]+(?=\s)", dev, meta["ask"]),
     })
     del _events[50:]
     _save_events()

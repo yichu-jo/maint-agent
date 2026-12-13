@@ -81,6 +81,31 @@ class ParseCaseTests(unittest.TestCase):
         self.assertIsNone(p["fault_guess"])                      # 弱描述不强行匹配
         self.assertFalse(p["recovered"])
 
+    def test_ck6140_extraction_and_no_6140_alarm_code(self):
+        """数控车床 CK6140（含连字符写法）应被规范化识别，且 6140 不混入报警码。"""
+        rec = {
+            "device": "",
+            "fault": "CK-6140 挑丝车削螺纹出现乱扣，多刀轨迹不重合",
+            "root_cause": "主轴编码器同步带沾油打滑",
+            "action": "擦净皮带轮并更换同步带，试机正常",
+        }
+        p = parse_case(rec, self.kg)
+        self.assertEqual(p["device"], "CK6140")
+        self.assertEqual(p["alarm_codes"], [])
+        self.assertIsNotNone(p["fault_guess"])
+        self.assertEqual(p["fault_guess"]["id"], "F_THREAD_PITCH")
+        self.assertTrue(p["recovered"])
+
+    def test_dynamic_custom_device_zero_code(self):
+        """仅在 meta.devices 配置新机型（如线切割 DK7740），无需改代码即可动态抽取并过滤编号。"""
+        import copy
+        custom_kg = copy.deepcopy(self.kg)
+        custom_kg.data["meta"]["devices"] = ["VMC850", "DK7740"]
+        rec = {"device": "", "fault": "DK-7740 报 431 伺服过载", "root_cause": "", "action": ""}
+        p = parse_case(rec, custom_kg)
+        self.assertEqual(p["device"], "DK7740")
+        self.assertEqual(p["alarm_codes"], ["431"])
+
 
 class CorrectFaultTests(unittest.TestCase):
     @classmethod

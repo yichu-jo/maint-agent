@@ -1,9 +1,9 @@
 {
- "generated_at": "2026-12-09 21:49",
+ "generated_at": "2026-12-13 17:23",
  "kg_scale": {
-  "faults": 30,
-  "causes": 94,
-  "parts": 17
+  "faults": 32,
+  "causes": 100,
+  "parts": 19
  },
  "fault_match": {
   "metrics": {
@@ -32,8 +32,8 @@
      "pass_rate": 100.0
     }
    },
-   "avg_latency_ms": 0.29,
-   "max_latency_ms": 1.5,
+   "avg_latency_ms": 0.3,
+   "max_latency_ms": 1.48,
    "failures": []
   },
   "cases": [
@@ -369,7 +369,7 @@
    "doc_recall_at_3": 100.0,
    "anchor_hit_rate_top1": 100.0,
    "anchor_hit_rate_top3": 100.0,
-   "avg_latency_ms": 0.08,
+   "avg_latency_ms": 0.09,
    "recall1_misses": [],
    "failures": []
   },
@@ -429,7 +429,7 @@
     ],
     "got_docs": [
      "manual_alarm_codes.txt",
-     "repair_history.txt",
+     "manual_alarm_codes_ext.txt",
      "repair_history.txt"
     ],
     "recall1": true,
@@ -445,8 +445,8 @@
     ],
     "got_docs": [
      "manual_alarm_codes.txt",
-     "repair_history.txt",
-     "manual_alarm_codes.txt"
+     "manual_alarm_codes_ext.txt",
+     "repair_history.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -590,8 +590,8 @@
     ],
     "got_docs": [
      "repair_history.txt",
-     "manual_alarm_codes.txt",
-     "repair_history_ext.txt"
+     "repair_history_ext.txt",
+     "manual_alarm_codes.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -816,7 +816,7 @@
     "got_docs": [
      "manual_alarm_codes_ext.txt",
      "manual_alarm_codes.txt",
-     "manual_alarm_codes_ext.txt"
+     "repair_history_ext.txt"
     ],
     "recall1": true,
     "recall3": true,
@@ -940,20 +940,20 @@
  },
  "pipeline_e2e": {
   "metrics": {
-   "scenarios": 30,
-   "match_ok": 30,
+   "scenarios": 32,
+   "match_ok": 32,
    "rank_cost_gate_violation": 0,
-   "rank_nonempty": 30,
-   "steps_complete": 30,
-   "fsm_full_pass": 30,
-   "anti_jump_block": 30,
-   "anti_jump_tried": 30,
-   "high_risk_block": 8,
-   "high_risk_tried": 8,
-   "finished_ok": 30,
-   "total_causes": 94,
-   "total_steps": 80,
-   "avg_match_ms": 0.28,
+   "rank_nonempty": 32,
+   "steps_complete": 32,
+   "fsm_full_pass": 32,
+   "anti_jump_block": 32,
+   "anti_jump_tried": 32,
+   "high_risk_block": 9,
+   "high_risk_tried": 9,
+   "finished_ok": 32,
+   "total_causes": 100,
+   "total_steps": 86,
+   "avg_match_ms": 0.31,
    "avg_rank_ms": 0.01,
    "avg_causes_per_fault": 3.1,
    "avg_steps_per_cause": 0.9
@@ -1347,6 +1347,32 @@
     "fsm_steps": 2,
     "anti_jump_blocked": true,
     "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_TAILSTOCK_QUILL",
+    "name": "尾座套筒顶紧异常 / 顶尖松动",
+    "query": "数控车床尾座套筒伸缩不到位或顶紧压力不足，长轴车削出现顶针抖动",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": false,
+    "fsm_full_pass": true
+   },
+   {
+    "fault": "F_THREAD_PITCH",
+    "name": "车削螺纹乱扣 / 螺距误差",
+    "query": "数控车床挑丝车削螺纹出现乱扣或螺距周期误差，多刀切入轨迹不重合",
+    "match_ok": true,
+    "cost_gate_ok": true,
+    "all_steps_ready": true,
+    "causes": 3,
+    "fsm_steps": 3,
+    "anti_jump_blocked": true,
+    "high_risk_hit": true,
     "fsm_full_pass": true
    }
   ]
