@@ -15,17 +15,11 @@ class StoreTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmpdir = tempfile.TemporaryDirectory()
-        cls._old_db = store.DB_FILE
-        cls._old_conn = store._conn
-        store._conn = None
-        store.DB_FILE = Path(cls._tmpdir.name) / "maint.db"
+        cls._old_store = store.swap_db_for_test(Path(cls._tmpdir.name) / "maint.db")
 
     @classmethod
     def tearDownClass(cls):
-        if store._conn is not None:
-            store._conn.close()
-        store._conn = cls._old_conn
-        store.DB_FILE = cls._old_db
+        store.restore_db_for_test(cls._old_store)
         cls._tmpdir.cleanup()
 
     def setUp(self):

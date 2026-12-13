@@ -233,20 +233,14 @@ class SecurityHardeningTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         self._tmpdir = tempfile.TemporaryDirectory()
-        self._old_users_db = auth_hub.USERS_DB
-        self._old_auth_conn = auth_hub._conn
-        auth_hub._conn = None
-        auth_hub.USERS_DB = Path(self._tmpdir.name) / "users.db"
+        self._old_auth = auth_hub.swap_db_for_test(Path(self._tmpdir.name) / "users.db")
         auth_hub.reset_for_test()
         auth_hub.ensure_seed()
         webapp._RATE_LIMITER.reset()
         self.client = webapp.app.test_client()
 
     def tearDown(self):
-        if auth_hub._conn is not None:
-            auth_hub._conn.close()
-        auth_hub._conn = self._old_auth_conn
-        auth_hub.USERS_DB = self._old_users_db
+        auth_hub.restore_db_for_test(self._old_auth)
         self._tmpdir.cleanup()
         webapp._RATE_LIMITER.reset()
 
@@ -448,10 +442,7 @@ class SessionPersistenceTests(unittest.TestCase):
             tmp = Path(tmpdir)
             kg_copy = tmp / "fault_tree.json"
             kg_copy.write_text((Path(__file__).parent / "kg" / "fault_tree.json").read_text(encoding="utf-8"), encoding="utf-8")
-            old_db = store.DB_FILE
-            old_conn = store._conn
-            store._conn = None
-            store.DB_FILE = tmp / "maint.db"
+            old_store = store.swap_db_for_test(tmp / "maint.db")
             try:
                 with patch.object(webapp, "STATE_DIR", tmp):
                     a1 = MaintAgent(api_key="test-key", kg=FaultTree(kg_copy))
@@ -518,10 +509,8 @@ class SessionPersistenceTests(unittest.TestCase):
                     self.assertEqual(c.get("/api/history").get_json()["messages"], [])
                     self.assertIsNone(c.get("/api/fsm").get_json()["fsm"])
             finally:
-                if store._conn is not None:
-                    store._conn.close()
-                store._conn = old_conn
-                store.DB_FILE = old_db
+                webapp.wait_draft_workers()
+                store.restore_db_for_test(old_store)
                 webapp._AGENTS.clear()
 
 

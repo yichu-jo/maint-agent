@@ -21,39 +21,40 @@ PARTS_JSON = DATA_DIR / "parts_inventory.json"
 CONV_PARTS_JSON = DATA_DIR / "conversation_parts.json"
 PENDING_REVIEW_JSONL = DATA_DIR / "pending_kg_review.jsonl"
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
 
 
 def _connect() -> sqlite3.Connection:
     global _conn
-    if _conn is None:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        _conn = sqlite3.connect(DB_FILE, check_same_thread=False)
-        _conn.execute("PRAGMA journal_mode=WAL")
-        _conn.execute("PRAGMA busy_timeout=5000")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS workorders (
-            wo_no TEXT PRIMARY KEY, created_at TEXT, priority TEXT, data TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS repair_records (
-            rid TEXT PRIMARY KEY, rdate TEXT, device TEXT, data TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS parts (
-            pid TEXT PRIMARY KEY, data TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS conv_parts (
-            cid TEXT PRIMARY KEY, ctime TEXT, data TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS kg_snapshots (
-            version TEXT PRIMARY KEY, created_at TEXT NOT NULL, action TEXT NOT NULL, data TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS pending_reviews (
-            seq INTEGER PRIMARY KEY AUTOINCREMENT, record_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS rag_dynamic_docs (
-            doc_id TEXT PRIMARY KEY, doc_name TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)""")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS agent_sessions (
-            sid TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '',
-            updated_at TEXT NOT NULL, data TEXT NOT NULL)""")
-        _conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-        _conn.execute("CREATE TABLE IF NOT EXISTS ext_meta (key TEXT PRIMARY KEY, value TEXT)")
-        _conn.commit()
-        _migrate_legacy()
-    return _conn
+    with _lock:
+        if _conn is None:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            _conn = sqlite3.connect(DB_FILE, check_same_thread=False)
+            _conn.execute("PRAGMA journal_mode=WAL")
+            _conn.execute("PRAGMA busy_timeout=5000")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS workorders (
+                wo_no TEXT PRIMARY KEY, created_at TEXT, priority TEXT, data TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS repair_records (
+                rid TEXT PRIMARY KEY, rdate TEXT, device TEXT, data TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS parts (
+                pid TEXT PRIMARY KEY, data TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS conv_parts (
+                cid TEXT PRIMARY KEY, ctime TEXT, data TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS kg_snapshots (
+                version TEXT PRIMARY KEY, created_at TEXT NOT NULL, action TEXT NOT NULL, data TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS pending_reviews (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, record_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS rag_dynamic_docs (
+                doc_id TEXT PRIMARY KEY, doc_name TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS agent_sessions (
+                sid TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL, data TEXT NOT NULL)""")
+            _conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+            _conn.execute("CREATE TABLE IF NOT EXISTS ext_meta (key TEXT PRIMARY KEY, value TEXT)")
+            _conn.commit()
+            _migrate_legacy()
+        return _conn
 
 
 def _migrate_once(key: str, do_import) -> None:
@@ -398,6 +399,27 @@ def count_sessions() -> int:
     with _lock:
         row = _connect().execute("SELECT COUNT(*) FROM agent_sessions").fetchone()
     return int(row[0]) if row else 0
+
+
+def swap_db_for_test(new_db: Path):
+    """线程安全切换到临时 SQLite 库，返回 (old_db, old_conn) 供恢复。"""
+    global DB_FILE, _conn
+    with _lock:
+        old = (DB_FILE, _conn)
+        _conn = None
+        DB_FILE = Path(new_db)
+        return old
+
+
+def restore_db_for_test(old_state) -> None:
+    """线程安全关闭临时 SQLite 连接并恢复旧库状态（严禁在持锁外 close 连接）。"""
+    global DB_FILE, _conn
+    old_db, old_conn = old_state
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+        _conn = old_conn
+        DB_FILE = old_db
 
 
 def reset_for_test():

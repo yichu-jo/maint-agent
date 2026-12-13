@@ -19,7 +19,7 @@ DATA_DIR = Path(__file__).parent / "data"
 USERS_DB = DATA_DIR / "users.db"
 SECRET_KEY_FILE = DATA_DIR / ".secret_key"
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
 
 ROLES = ("worker", "admin")   # 权限从低到高
@@ -27,19 +27,20 @@ ROLES = ("worker", "admin")   # 权限从低到高
 
 def _connect() -> sqlite3.Connection:
     global _conn
-    if _conn is None:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        _conn = sqlite3.connect(USERS_DB, check_same_thread=False)
-        _conn.execute("PRAGMA journal_mode=WAL")
-        _conn.execute("""CREATE TABLE IF NOT EXISTS users (
-            username TEXT PRIMARY KEY,
-            pw_hash  TEXT NOT NULL,
-            role     TEXT NOT NULL DEFAULT 'worker',
-            display_name TEXT NOT NULL DEFAULT '',
-            created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-        )""")
-        _conn.commit()
-    return _conn
+    with _lock:
+        if _conn is None:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            _conn = sqlite3.connect(USERS_DB, check_same_thread=False)
+            _conn.execute("PRAGMA journal_mode=WAL")
+            _conn.execute("""CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                pw_hash  TEXT NOT NULL,
+                role     TEXT NOT NULL DEFAULT 'worker',
+                display_name TEXT NOT NULL DEFAULT '',
+                created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            )""")
+            _conn.commit()
+        return _conn
 
 
 def create_user(username: str, password: str, role: str = "worker",
@@ -109,6 +110,30 @@ def load_secret_key() -> str:
         return key
     except OSError:   # 只读文件系统（容器）时退回随机值
         return secrets.token_hex(32)
+
+
+def swap_db_for_test(new_db: Path, new_sk: Path | None = None):
+    """线程安全切换到临时用户库。"""
+    global USERS_DB, SECRET_KEY_FILE, _conn
+    with _lock:
+        old = (USERS_DB, SECRET_KEY_FILE, _conn)
+        _conn = None
+        USERS_DB = Path(new_db)
+        if new_sk is not None:
+            SECRET_KEY_FILE = Path(new_sk)
+        return old
+
+
+def restore_db_for_test(old_state) -> None:
+    """线程安全关闭临时用户库连接并恢复旧状态。"""
+    global USERS_DB, SECRET_KEY_FILE, _conn
+    old_db, old_sk, old_conn = old_state
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+        _conn = old_conn
+        USERS_DB = old_db
+        SECRET_KEY_FILE = old_sk
 
 
 def reset_for_test():

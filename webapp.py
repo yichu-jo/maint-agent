@@ -534,7 +534,7 @@ def chat():
     sync = _sync_conversation(message, reply, agent)
     kg_id = sync.get("kg_id")
     if kg_id:   # AI 预审核：后台为回流案例生成结构化图谱草案，不阻塞对话
-        threading.Thread(target=_draft_worker, args=(kg_id,), daemon=True).start()
+        _spawn_draft_worker(_draft_worker, kg_id)
     step = build_step(reply, getattr(agent, "step", None))
     return jsonify({
         "reply": reply, "trace": agent.trace, "sync": sync,
@@ -580,7 +580,7 @@ def chat_stream():
             sync = _sync_conversation(message, reply, agent)
             kg_id = sync.get("kg_id")
             if kg_id:
-                threading.Thread(target=_draft_worker, args=(kg_id,), daemon=True).start()
+                _spawn_draft_worker(_draft_worker, kg_id)
             step = build_step(reply, getattr(agent, "step", None))
             yield _sse_event("final", {
                 "reply": reply,
@@ -612,6 +612,26 @@ def fsm_state():
     if isinstance(fsm_data, dict):
         return jsonify({"fsm": StepFSM.from_dict(fsm_data).snapshot()})
     return jsonify({"fsm": state.get("fsm_snapshot")})
+
+
+_DRAFT_THREADS_LOCK = threading.Lock()
+_DRAFT_THREADS: list[threading.Thread] = []
+
+
+def _spawn_draft_worker(fn, arg: str) -> None:
+    t = threading.Thread(target=fn, args=(arg,), daemon=True)
+    with _DRAFT_THREADS_LOCK:
+        _DRAFT_THREADS[:] = [th for th in _DRAFT_THREADS if th.is_alive()]
+        _DRAFT_THREADS.append(t)
+    t.start()
+
+
+def wait_draft_workers(timeout: float = 5.0) -> None:
+    """等待后台草案线程结束（供测试清理时调用，防止跨越测试用例生命周期）。"""
+    with _DRAFT_THREADS_LOCK:
+        threads = list(_DRAFT_THREADS)
+    for t in threads:
+        t.join(timeout=timeout)
 
 
 def _draft_worker(record_id: str):
@@ -798,7 +818,7 @@ def pending():
     for it in items:
         if _is_stale(it) and it["record_id"] not in _DRAFT_RETRYING:
             _DRAFT_RETRYING.add(it["record_id"])
-            threading.Thread(target=_draft_retry, args=(it["record_id"],), daemon=True).start()
+            _spawn_draft_worker(_draft_retry, it["record_id"])
     return jsonify(items)
 
 

@@ -55,12 +55,8 @@ class AuditRegressionTests(unittest.TestCase):
             orig_kg = webapp._KG
             orig_ret = webapp._RETRIEVER
             orig_kg_path = kg_graph.KG_PATH
-            orig_db, orig_sconn = store.DB_FILE, store._conn
-            orig_udb, orig_uconn = auth_hub.USERS_DB, auth_hub._conn
-            store._conn = None
-            store.DB_FILE = tmp / "maint.db"
-            auth_hub._conn = None
-            auth_hub.USERS_DB = tmp / "users.db"
+            orig_store = store.swap_db_for_test(tmp / "maint.db")
+            orig_auth = auth_hub.swap_db_for_test(tmp / "users.db")
             kg_graph.KG_PATH = tmp_kg
             webapp._KG = None
             webapp._RETRIEVER = None
@@ -101,12 +97,8 @@ class AuditRegressionTests(unittest.TestCase):
                     cid = r3.get_json()["id"]
                     self.assertEqual(len(webapp._shared_knowledge()[0].causes[cid]["check_steps"]), 2)
             finally:
-                if store._conn is not None:
-                    store._conn.close()
-                store._conn, store.DB_FILE = orig_sconn, orig_db
-                if auth_hub._conn is not None:
-                    auth_hub._conn.close()
-                auth_hub._conn, auth_hub.USERS_DB = orig_uconn, orig_udb
+                store.restore_db_for_test(orig_store)
+                auth_hub.restore_db_for_test(orig_auth)
                 kg_graph.KG_PATH = orig_kg_path
                 webapp._KG = orig_kg
                 webapp._RETRIEVER = orig_ret
@@ -116,45 +108,37 @@ class AuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             db_path = tmp / "maint.db"
-            orig_db, orig_conn = store.DB_FILE, store._conn
-            store._conn = None
-            store.DB_FILE = db_path
-            try:
-                # 构造只有旧标记 legacy_parts 且仅含 1 条备件的存量库
-                conn = sqlite3.connect(db_path)
-                conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-                conn.execute("INSERT INTO meta VALUES('legacy_parts', 'done')")
-                conn.execute("CREATE TABLE parts (pid TEXT PRIMARY KEY, data TEXT NOT NULL)")
-                conn.execute("INSERT INTO parts VALUES('SP-001', ?)",
-                             (json.dumps({"id": "SP-001", "name": "伺服驱动器", "stock": 9}),))
-                conn.commit()
-                conn.close()
+            # 先在独立连接里构造只有旧标记 legacy_parts 且仅含 1 条备件的存量库，再切换 store
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("INSERT INTO meta VALUES('legacy_parts', 'done')")
+            conn.execute("CREATE TABLE parts (pid TEXT PRIMARY KEY, data TEXT NOT NULL)")
+            conn.execute("INSERT INTO parts VALUES('SP-001', ?)",
+                         (json.dumps({"id": "SP-001", "name": "伺服驱动器", "stock": 9}),))
+            conn.commit()
+            conn.close()
 
+            orig_store = store.swap_db_for_test(db_path)
+            try:
                 parts = {p["id"]: p for p in store.list_parts()}
                 self.assertIn("SP-011", parts)
                 self.assertIn("SP-012", parts)
                 # 不覆盖存量记录的自有库存数值
                 self.assertEqual(parts["SP-001"]["stock"], 9)
             finally:
-                if store._conn is not None:
-                    store._conn.close()
-                store._conn, store.DB_FILE = orig_conn, orig_db
+                store.restore_db_for_test(orig_store)
 
     def test_log_adapter_handles_unstocked_part_safely(self):
         """图谱配件在库存未录入时，log_adapter 不得越界崩溃，且工单写入沙箱库不污染真实数据。"""
         with tempfile.TemporaryDirectory() as tmpdir:
-            orig_db, orig_conn = store.DB_FILE, store._conn
-            store._conn = None
-            store.DB_FILE = Path(tmpdir) / "maint.db"
+            orig_store = store.swap_db_for_test(Path(tmpdir) / "maint.db")
             try:
                 kg = FaultTree()
                 msg = log_adapter.parse_and_alert("2026-12-13 10:00:00 ALARM 500 超程", kg)
                 self.assertIsNotNone(msg)
                 self.assertIn("工单", msg)
             finally:
-                if store._conn is not None:
-                    store._conn.close()
-                store._conn, store.DB_FILE = orig_conn, orig_db
+                store.restore_db_for_test(orig_store)
 
 
 if __name__ == "__main__":
