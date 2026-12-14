@@ -20,7 +20,7 @@ from time import time
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from kg.graph import FaultTree  # noqa: E402
+from kg.graph import FaultTree, next_seq_id  # noqa: E402
 import store  # noqa: E402
 from tools import PENDING_REVIEW  # noqa: E402
 
@@ -424,9 +424,9 @@ def approve(record_id: str, fault_id: str | None = None, auto: bool = False) -> 
     kg = FaultTree()
     fid = (fault_id or draft.get("fault_id") or "F_SERVO_OVERLOAD").strip()
     if fid == "NEW":
-        n = len([f for f in kg.faults if f.startswith("F_REFLOW")]) + 1
+        new_fid = next_seq_id("F_REFLOW_", kg.faults.keys())
         fid = kg.add_fault(
-            f"F_REFLOW_{n:03d}",
+            new_fid,
             name=draft.get("fault_name") or target["fault"],
             device=target.get("device", ""),
             alarm_codes=draft.get("alarm_codes") or [],

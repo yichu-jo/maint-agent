@@ -196,7 +196,7 @@ class FaultTree:
         existing = self.find_cause_by_name(fault_id, name)
         if existing:
             return existing
-        cid = f"C_REFLOW_{len([c for c in self.causes if c.startswith('C_REFLOW')]) + 1:03d}"
+        cid = next_seq_id("C_REFLOW_", self.causes.keys())
         cause = {
             "name": name,
             "prob": prob,
@@ -299,6 +299,21 @@ class FaultTree:
             {"id": fid, "name": f["name"], "alarm_codes": f["alarm_codes"]}
             for fid, f in self.faults.items()
         ]
+
+
+def next_seq_id(prefix: str, existing, width: int = 3) -> str:
+    """基于现有 ID 集合生成不碰撞的递增流水号（防中间条目删除后长度计数覆写已有节点）。"""
+    seen = set(existing)
+    pat = re.compile(rf"^{re.escape(prefix)}(\d+)$")
+    max_n = 0
+    for key in seen:
+        m = pat.match(str(key))
+        if m:
+            max_n = max(max_n, int(m.group(1)))
+    n = max_n + 1
+    while f"{prefix}{n:0{width}d}" in seen:
+        n += 1
+    return f"{prefix}{n:0{width}d}"
 
 
 def _beta_params(cause: dict) -> tuple[float, float]:

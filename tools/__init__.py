@@ -9,6 +9,7 @@ import json
 import re
 from datetime import date, datetime
 
+from kg.graph import next_seq_id
 import store   # SQLite 存储层（工单/台账/备件；企业化改造）
 
 DATA_DIR = store.DATA_DIR
@@ -24,8 +25,7 @@ def create_workorder(device: str, fault_desc: str, suspected_cause: str,
                      priority: str = "中", parts_needed: list[str] | None = None) -> str:
     """生成标准化维保工单，写入 SQLite 工单表。"""
     today = date.today().strftime("%Y%m%d")
-    existing = sum(1 for o in store.list_workorders() if o.get("工单号", "").startswith(f"WO-{today}-"))
-    wo_no = f"WO-{today}-{existing + 1:03d}"
+    wo_no = next_seq_id(f"WO-{today}-", (o.get("工单号", "") for o in store.list_workorders()))
     order = {
         "工单号": wo_no,
         "创建时间": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -64,8 +64,7 @@ def log_repair(device: str, fault_desc: str, root_cause: str,
                action_taken: str, downtime_minutes: int) -> str:
     """维修确认后入库：写台账 + 加入图谱待审核队列（知识自回流）。"""
     today = date.today().strftime("%Y-%m-%d")
-    seq = len(store.list_repairs()) + 1
-    rid = f"R-{today.replace('-', '')}-{seq:03d}"
+    rid = next_seq_id(f"R-{today.replace('-', '')}-", (r.get("id", "") for r in store.list_repairs()))
     store.add_repair({
         "id": rid, "date": today, "device": device, "fault": fault_desc,
         "root_cause": root_cause, "action": action_taken,

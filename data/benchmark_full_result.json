@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-13 22:27",
+ "generated_at": "2026-12-14 14:48",
  "kg_scale": {
   "faults": 32,
   "causes": 100,
@@ -32,8 +32,8 @@
      "pass_rate": 100.0
     }
    },
-   "avg_latency_ms": 0.31,
-   "max_latency_ms": 1.54,
+   "avg_latency_ms": 0.32,
+   "max_latency_ms": 1.96,
    "failures": []
   },
   "cases": [
@@ -369,7 +369,7 @@
    "doc_recall_at_3": 100.0,
    "anchor_hit_rate_top1": 100.0,
    "anchor_hit_rate_top3": 100.0,
-   "avg_latency_ms": 0.08,
+   "avg_latency_ms": 0.09,
    "recall1_misses": [],
    "failures": []
   },
@@ -953,7 +953,7 @@
    "finished_ok": 32,
    "total_causes": 100,
    "total_steps": 86,
-   "avg_match_ms": 0.31,
+   "avg_match_ms": 0.3,
    "avg_rank_ms": 0.01,
    "avg_causes_per_fault": 3.1,
    "avg_steps_per_cause": 0.9

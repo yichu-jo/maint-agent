@@ -30,7 +30,7 @@ from case_parse import extract_device_model  # noqa: E402
 from fsm import StepFSM  # noqa: E402
 import observability  # noqa: E402
 import store  # noqa: E402
-from kg.graph import _beta_params  # noqa: E402
+from kg.graph import _beta_params, next_seq_id  # noqa: E402
 from kg_review import (  # noqa: E402
     _is_stale,
     _read_queue,
@@ -430,9 +430,7 @@ def _create_workorder_record(device: str, fault_desc: str, suspect: str,
                              priority: str, parts_needed: list[str]) -> str:
     """对话自动同步生成工单（与工具版同格式，额外带来源标记），写入 SQLite。"""
     today = datetime.now().strftime("%Y%m%d")
-    existing = sum(1 for o in store.list_workorders()
-                   if o.get("工单号", "").startswith(f"WO-{today}-"))
-    wo_no = f"WO-{today}-{existing + 1:03d}"
+    wo_no = next_seq_id(f"WO-{today}-", (o.get("工单号", "") for o in store.list_workorders()))
     order = {
         "工单号": wo_no,
         "创建时间": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -521,7 +519,10 @@ def chat():
     sid = _session_id()
     if not _RATE_LIMITER.allow(f"chat:{sid}", CHAT_RATE_LIMIT):
         return jsonify({"error": "请求过于频繁，请稍后再试"}), 429
-    agent = get_agent()
+    try:
+        agent = get_agent()
+    except Exception as e:  # noqa: BLE001 - 未配置 Key 等初始化异常返回 JSON 错误，不爆 HTML 500
+        return jsonify({"error": f"服务未就绪：{e}"}), 500
     username = (session.get("user") or {}).get("username", "")
     lock = _get_session_lock(sid)
     with lock:
@@ -554,7 +555,10 @@ def chat_stream():
     sid = _session_id()
     if not _RATE_LIMITER.allow(f"chat:{sid}", CHAT_RATE_LIMIT):
         return jsonify({"error": "请求过于频繁，请稍后再试"}), 429
-    agent = get_agent()
+    try:
+        agent = get_agent()
+    except Exception as e:  # noqa: BLE001 - 未配置 Key 等初始化异常转为可读 JSON，避免前端解析 500 HTML 崩溃
+        return jsonify({"error": f"服务未就绪：{e}"}), 500
     username = (session.get("user") or {}).get("username", "")
     lock = _get_session_lock(sid)
 
@@ -1013,11 +1017,21 @@ def maint_task_add():
     if not name:
         return jsonify({"error": "请填写保养项目名称"}), 400
     tasks = _read_json(STATE_DIR / "maint_tasks.json", {"tasks": []})["tasks"]
-    tid = f"MT-{len(tasks) + 1:03d}"
+    tid = next_seq_id("MT-", (t.get("id", "") for t in tasks))
+    raw_cycle = data.get("cycle_days")
+    try:
+        cycle_days = max(1, int(30 if raw_cycle in (None, "") else raw_cycle))
+    except (TypeError, ValueError):
+        cycle_days = 30
+    last_done = (data.get("last_done") or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    try:
+        datetime.strptime(last_done, "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"error": "上次执行日格式需为 YYYY-MM-DD"}), 400
     task = {
         "id": tid, "device": (data.get("device") or "VMC850").strip(),
-        "name": name, "cycle_days": int(data.get("cycle_days") or 30),
-        "last_done": (data.get("last_done") or datetime.now().strftime("%Y-%m-%d")),
+        "name": name, "cycle_days": cycle_days,
+        "last_done": last_done,
         "owner": (data.get("owner") or "未指定").strip(),
         "note": (data.get("note") or "").strip(),
     }
@@ -1222,7 +1236,7 @@ def kg_fault_save():
             kg.faults[fid].pop("tags", None)
         action = f"更新故障节点 {name}"
     else:
-        fid = f"F_CUSTOM_{len([k for k in kg.faults if k.startswith('F_CUSTOM')]) + 1:03d}"
+        fid = next_seq_id("F_CUSTOM_", kg.faults.keys())
         fields["causes"] = []
         kg.faults[fid] = fields
         action = f"新增故障节点 {name}"
@@ -1264,8 +1278,11 @@ def kg_cause_save():
         steps = [str(ln).strip() for ln in raw_steps if str(ln).strip()]
     else:
         steps = [ln.strip() for ln in str(raw_steps).splitlines() if ln.strip()]
-    parts = [str(p).strip() for p in (data.get("parts") or []) if str(p).strip() and str(p).strip() in kg.parts]
     cid = (data.get("id") or "").strip()
+    if "parts" in data or cid not in kg.causes:
+        parts = [str(p).strip() for p in (data.get("parts") or []) if str(p).strip() and str(p).strip() in kg.parts]
+    else:
+        parts = list(kg.causes[cid].get("parts") or [])
     fields = {
         "name": name,
         "cost": (data.get("cost") or "中").strip(),
@@ -1320,7 +1337,7 @@ def kg_part_save():
         kg.parts[pid].update(fields)
         action = f"更新备件节点 {name}"
     else:
-        pid = f"P_CUSTOM_{len([k for k in kg.parts if k.startswith('P_CUSTOM')]) + 1:03d}"
+        pid = next_seq_id("P_CUSTOM_", kg.parts.keys())
         kg.parts[pid] = fields
         action = f"新增备件节点 {name}"
     ver = _kg_log(action)
@@ -1419,11 +1436,14 @@ def kg_import():
             import openpyxl  # noqa: PLC0415 - 按需加载
         except ImportError:
             return jsonify({"error": "服务端缺少 openpyxl，无法解析 xlsx"}), 500
-        wb = openpyxl.load_workbook(io.BytesIO(f.read()), read_only=True)
-        ws = wb.active
-        it = ws.iter_rows(values_only=True)
-        header = [str(c or "").strip() for c in next(it, [])]
-        rows = [dict(zip(header, r)) for r in it if any(c is not None for c in r)]
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(f.read()), read_only=True)
+            ws = wb.active
+            it = ws.iter_rows(values_only=True)
+            header = [str(c or "").strip() for c in next(it, [])]
+            rows = [dict(zip(header, r)) for r in it if any(c is not None for c in r)]
+        except Exception:  # noqa: BLE001 - 非法文件格式返回 400 提示
+            return jsonify({"error": "文件格式无法解析，请上传有效的 .xlsx 或 UTF-8 .csv 文件"}), 400
     if not rows:
         return jsonify({"error": "文件中没有数据行"}), 400
 
@@ -1441,7 +1461,7 @@ def kg_import():
         fid = next((k for k, v in kg.faults.items()
                     if v["name"] == fault_name and v.get("device") == device), None)
         if not fid:
-            fid = f"F_CUSTOM_{len([k for k in kg.faults if k.startswith('F_CUSTOM')]) + 1:03d}"
+            fid = next_seq_id("F_CUSTOM_", kg.faults.keys())
             fault = {
                 "name": fault_name, "device": device,
                 "alarm_codes": _split_codes(get("报警码")),
@@ -1463,7 +1483,7 @@ def kg_import():
         for pname in [s.strip() for s in get("备件").split("|") if s.strip()]:
             pid = next((k for k, v in kg.parts.items() if v["name"] == pname), None)
             if not pid:
-                pid = f"P_CUSTOM_{len([k for k in kg.parts if k.startswith('P_CUSTOM')]) + 1:03d}"
+                pid = next_seq_id("P_CUSTOM_", kg.parts.keys())
                 kg.parts[pid] = {"name": pname, "model": "以实物铭牌为准", "price_note": "", "stock": 0}
             part_ids.append(pid)
         try:

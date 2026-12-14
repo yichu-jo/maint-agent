@@ -140,6 +140,60 @@ class AuditRegressionTests(unittest.TestCase):
             finally:
                 store.restore_db_for_test(orig_store)
 
+    def test_next_seq_id_avoids_overwrite_after_deletion(self):
+        """中间节点/工单被删除后，新生成流水号不得覆写尾号已有节点。"""
+        from kg.graph import next_seq_id
+        self.assertEqual(next_seq_id("MT-", ["MT-001", "MT-003"]), "MT-004")
+        self.assertEqual(next_seq_id("WO-20261214-", []), "WO-20261214-001")
+        self.assertEqual(next_seq_id("C_REFLOW_", ["C_REFLOW_002", "C_REFLOW_011"]), "C_REFLOW_012")
+
+    def test_missing_api_key_returns_json_error_and_bad_import_returns_400(self):
+        """无 DEEPSEEK_API_KEY 时对话接口返回 JSON 错误而非 500 HTML；坏文件导入返回 400；保养周期下限为 1 天。"""
+        import io
+        import os
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            orig_store = store.swap_db_for_test(tmp / "maint.db")
+            orig_auth = auth_hub.swap_db_for_test(tmp / "users.db")
+            webapp._AGENTS.clear()
+            webapp._RATE_LIMITER.reset()
+            try:
+                c = webapp.app.test_client()
+                with c.session_transaction() as sess:
+                    sess["auth"] = True
+                    sess["sid"] = "no-key-test"
+                    sess["user"] = {"username": "admin", "role": "admin", "display_name": "管理员"}
+                with patch.object(webapp, "STATE_DIR", tmp), \
+                     patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}, clear=False), \
+                     patch("agent._load_api_key", return_value=None):
+                    r_stream = c.post("/api/chat/stream", json={"message": "431 报警"})
+                    self.assertEqual(r_stream.status_code, 500)
+                    self.assertIn("DeepSeek API Key", (r_stream.get_json() or {}).get("error", ""))
+
+                    r_chat = c.post("/api/chat", json={"message": "431 报警"})
+                    self.assertEqual(r_chat.status_code, 500)
+                    self.assertIn("DeepSeek API Key", (r_chat.get_json() or {}).get("error", ""))
+
+                    bad_import = c.post("/api/kg/import", data={"file": (io.BytesIO(b"not-a-zip"), "bad.xlsx")})
+                    self.assertEqual(bad_import.status_code, 400)
+                    self.assertIn("格式", bad_import.get_json().get("error", ""))
+
+                    r_task = c.post("/api/maint/tasks", json={"name": "零周期防护测试", "cycle_days": 0})
+                    self.assertEqual(r_task.status_code, 200)
+                    self.assertEqual(r_task.get_json()["task"]["cycle_days"], 1)
+
+                    r_neg = c.post("/api/maint/tasks", json={"name": "负周期防护测试", "cycle_days": -5})
+                    self.assertEqual(r_neg.status_code, 200)
+                    self.assertEqual(r_neg.get_json()["task"]["cycle_days"], 1)
+
+                    r_bad_date = c.post("/api/maint/tasks", json={"name": "坏日期", "last_done": "not-a-date"})
+                    self.assertEqual(r_bad_date.status_code, 400)
+            finally:
+                webapp._AGENTS.clear()
+                webapp._RATE_LIMITER.reset()
+                store.restore_db_for_test(orig_store)
+                auth_hub.restore_db_for_test(orig_auth)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

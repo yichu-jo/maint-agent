@@ -288,10 +288,15 @@ async function loadMaint() {
   } catch (e) { /* 忽略 */ }
 }
 
+function localYmd(d = new Date()) {
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function toggleTaskForm() {
   const f = $("task-form");
   f.style.display = f.style.display === "none" ? "grid" : "none";
-  $("tf-last").value = new Date().toISOString().slice(0, 10);
+  $("tf-last").value = localYmd();
 }
 
 async function addTask() {
@@ -310,20 +315,21 @@ function renderCalendar(tasks) {
   const y = now.getFullYear(), mo = now.getMonth();
   $("cal-title").textContent = `${y} 年 ${mo + 1} 月`;
   const start = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localYmd();
   $("cal-head").innerHTML = ["日", "一", "二", "三", "四", "五", "六"].map(w => `<div style="text-align:center;color:var(--muted);font-size:11px;padding:2px 0">${w}</div>`).join("");
   // 把每个任务按周期铺到本月内的到期日
   const marks = {};  // date -> [{name, overdue}]
   tasks.forEach(t => {
     let due = t.next_due;
+    const stepDays = Math.max(1, Number(t.cycle_days) || 30);
     for (let i = 0; i < 40 && due; i++) {
-      const [yy, mm] = due.split("-").map(Number);
+      const [yy, mm, dd] = due.split("-").map(Number);
       if (yy > y || (yy === y && mm > mo + 1)) break;
       if (yy === y && mm === mo + 1) {
         (marks[due] = marks[due] || []).push({ name: t.name, overdue: t.overdue && due === t.next_due });
       }
-      const d = new Date(due); d.setDate(d.getDate() + t.cycle_days);
-      due = d.toISOString().slice(0, 10);
+      const d = new Date(yy, mm - 1, dd + stepDays);
+      due = localYmd(d);
     }
   });
   let cells = "";
@@ -341,12 +347,12 @@ function renderCalendar(tasks) {
 }
 
 function addDays(dateStr, n) {
-  const d = new Date(dateStr); d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return localYmd(new Date(y, m - 1, d + n));
 }
 
 function renderTasks(tasks) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   $("maint-tasks").innerHTML = tasks.map(t => {
     const pill = t.overdue ? '<span class="pill zero">已逾期</span>'
       : (t.next_due <= addDays(today, 3) ? '<span class="pill mid">即将到期</span>' : '<span class="pill ok">正常</span>');
