@@ -1,0 +1,22 @@
+# 容器构建隔离：严禁将本地密钥、数据库实例、缓存或 Git 历史打入镜像层
+.git/
+.github/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.env
+ms_deploy.json
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/.secret_key
+data/users.db*
+data/maint.db*
+data/logs/
+data/uploads/
+data/cnc_log/
+data/sensor_events.json
+data/embedding_cache.json
+data/rag_ablation_result.json
+data/agent_eval_result.json

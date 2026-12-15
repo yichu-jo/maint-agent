@@ -241,7 +241,7 @@ def push_values(raw: dict):
 
 def read_all() -> dict | None:
     """客户端经 Modbus TCP 读取全部寄存器，返回 {(设备, 指标): 物理值}；失败返回 None。"""
-    global _failures, _mode
+    global _failures, _mode, _last_error
     if _disabled or not _addr_of:
         return None
     host = EXTERNAL_HOST or SERVER_HOST

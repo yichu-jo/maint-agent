@@ -194,6 +194,28 @@ class AuditRegressionTests(unittest.TestCase):
                 store.restore_db_for_test(orig_store)
                 auth_hub.restore_db_for_test(orig_auth)
 
+    def test_plc_read_failure_updates_last_error_and_dockerignore_exists(self):
+        """Modbus 读取失败应正确更新 status().last_error；容器打包须屏蔽敏感文件。"""
+        import plc_link as plc
+        orig_state = (plc._disabled, plc._addr_of, plc._n_regs, plc._failures, plc._mode, plc._last_error, plc.EXTERNAL_HOST, plc.EXTERNAL_PORT)
+        try:
+            plc._disabled = False
+            plc._addr_of = {("VMC850", "chuck_pressure"): 0}
+            plc._n_regs = 1
+            plc._failures = 0
+            plc._mode = "modbus-external"
+            plc._last_error = ""
+            plc.EXTERNAL_HOST = "127.0.0.1"
+            plc.EXTERNAL_PORT = 1
+            self.assertIsNone(plc.read_all())
+            self.assertIn("读取失败", plc.status()["last_error"])
+        finally:
+            (plc._disabled, plc._addr_of, plc._n_regs, plc._failures, plc._mode, plc._last_error, plc.EXTERNAL_HOST, plc.EXTERNAL_PORT) = orig_state
+
+        di = (Path(__file__).parent / ".dockerignore").read_text(encoding="utf-8")
+        for pat in (".env", ".git/", "data/.secret_key", "data/*.db"):
+            self.assertIn(pat, di)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
