@@ -552,7 +552,7 @@ if __name__ == "__main__":
     if cmd == "list":
         print(list_pending())
     elif cmd == "approve":
-        print(approve(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "F_SERVO_OVERLOAD"))
+        print(approve(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif cmd == "discard":
         print(discard(sys.argv[2]))
     elif cmd == "demo":

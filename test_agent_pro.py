@@ -15,6 +15,7 @@ from agent import MaintAgent  # noqa: E402
 import auth as auth_hub  # noqa: E402
 from kg.graph import FaultTree  # noqa: E402
 import observability  # noqa: E402
+import store  # noqa: E402
 import webapp  # noqa: E402
 
 
@@ -233,6 +234,7 @@ class SecurityHardeningTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         self._tmpdir = tempfile.TemporaryDirectory()
+        self._old_store = store.swap_db_for_test(Path(self._tmpdir.name) / "maint.db")
         self._old_auth = auth_hub.swap_db_for_test(Path(self._tmpdir.name) / "users.db")
         auth_hub.reset_for_test()
         auth_hub.ensure_seed()
@@ -241,6 +243,7 @@ class SecurityHardeningTests(unittest.TestCase):
 
     def tearDown(self):
         auth_hub.restore_db_for_test(self._old_auth)
+        store.restore_db_for_test(self._old_store)
         self._tmpdir.cleanup()
         webapp._RATE_LIMITER.reset()
 

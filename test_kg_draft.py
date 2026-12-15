@@ -2,13 +2,16 @@
 """AI 预审核草案单元测试：抽取归一化、队列流转、审核并入用草案字段。"""
 import json
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0, r"D:\人工智能应用\hf-deploy")
+sys.path.insert(0, str(Path(__file__).parent))
 
 import kg_review  # noqa: E402
+import store  # noqa: E402
 from kg_review import approve, build_draft, ensure_draft  # noqa: E402
 
 REC = {
@@ -73,20 +76,33 @@ class BuildDraftTests(unittest.TestCase):
 
 class QueueFlowTests(unittest.TestCase):
     def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_db = store.swap_db_for_test(Path(self._tmp.name) / "test_draft.db")
         self.store = [dict(REC)]
         p = patch.object(kg_review, "_log_version", lambda *a, **k: None)
         p.start()
         self.addCleanup(p.stop)
+
+    def tearDown(self):
+        store.restore_db_for_test(self._orig_db)
+        self._tmp.cleanup()
 
     def _patch_queue(self):
         return (patch.object(kg_review, "_read_queue", side_effect=lambda: [dict(x) for x in self.store]),
                 patch.object(kg_review, "_write_queue", side_effect=lambda items: setattr(self, "store", [dict(x) for x in items])))
 
     def test_ensure_draft_success(self):
+        class _ConflictKG(FakeKG):
+            def __init__(self):
+                super().__init__()
+                self.faults["F_LUB_PRESSURE"]["causes"] = ["C1", "C2"]
+                self.causes["C2"] = {"name": "接头松动"}
+
         raw = json.dumps({"fault_id": "F_LUB_PRESSURE", "cause_name": "接头松动",
                           "check_steps": ["紧固"], "confidence": "高"}, ensure_ascii=False)
         pr, pw = self._patch_queue()
-        with pr, pw, patch.object(kg_review, "_client", return_value=_fake_client(raw)):
+        with pr, pw, patch.object(kg_review, "_client", return_value=_fake_client(raw)), \
+             patch.object(kg_review, "FaultTree", _ConflictKG):
             rec = ensure_draft("R-TEST-001")
         self.assertEqual(rec["draft_status"], "done")
         self.assertIn("draft", rec)
@@ -209,10 +225,16 @@ class AutoMergeTests(unittest.TestCase):
     """高置信度自动入库 / 冲突转人工 / 中低置信转人工。"""
 
     def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_db = store.swap_db_for_test(Path(self._tmp.name) / "test_automerge.db")
         self.store = [dict(REC)]
         p = patch.object(kg_review, "_log_version", lambda *a, **k: None)
         p.start()
         self.addCleanup(p.stop)
+
+    def tearDown(self):
+        store.restore_db_for_test(self._orig_db)
+        self._tmp.cleanup()
 
     def _patch_queue(self):
         return (patch.object(kg_review, "_read_queue", side_effect=lambda: [dict(x) for x in self.store]),

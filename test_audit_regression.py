@@ -216,6 +216,29 @@ class AuditRegressionTests(unittest.TestCase):
         for pat in (".env", ".git/", "data/.secret_key", "data/*.db"):
             self.assertIn(pat, di)
 
+    def test_all_html_dom_ids_handlers_and_kg_step_hygiene(self):
+        """所有页面引用的 DOM ID 与内联事件函数必须真实存在（防导出 PDF 等按钮空指针）；图谱无测试残余。"""
+        import re
+        static_dir = Path(__file__).parent / "static"
+        for page in sorted(static_dir.glob("*.html")):
+            html = page.read_text(encoding="utf-8")
+            defined_ids = set(re.findall(r"""\bid\s*=\s*["']([^"'$]+)["']""", html))
+            defined_ids |= set(re.findall(r"""\.id\s*=\s*["']([^"']+)["']""", html))
+            used_ids = set(re.findall(r"""(?:\$|getElementById)\(\s*["']([^"']+)["']\s*\)""", html))
+            used_q_ids = set(re.findall(r"""querySelector(?:All)?\(\s*["']#([A-Za-z0-9_-]+)""", html))
+            self.assertEqual((used_ids | used_q_ids) - defined_ids, set(), f"{page.name} 存在缺失的 DOM ID")
+
+            called_fns = set(re.findall(r"""\bon(?:click|change|submit|input|keydown)\s*=\s*["']\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(""", html))
+            defined_fns = set(re.findall(r"""\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(""", html))
+            defined_fns |= set(re.findall(r"""\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=""", html))
+            self.assertEqual(called_fns - defined_fns - {"alert", "confirm", "prompt", "$"}, set(), f"{page.name} 存在未定义事件函数")
+
+        kg = FaultTree()
+        raw_kg = (Path(__file__).parent / "kg" / "fault_tree.json").read_text(encoding="utf-8")
+        self.assertNotIn("R-TEST-", raw_kg)
+        for cid, c in kg.causes.items():
+            self.assertGreaterEqual(len(c["check_steps"]), 2, f"{cid} 步骤不足 2 步")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

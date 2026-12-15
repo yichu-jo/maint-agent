@@ -254,6 +254,7 @@ main#view-chat.active { display: grid; padding: 0; overflow: hidden; }
     </div>
   </div>
 </section>
+<div id="print-area" style="display:none"></div>
 <script>
 const $ = id => document.getElementById(id);
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
