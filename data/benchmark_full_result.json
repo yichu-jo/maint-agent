@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-15 23:10",
+ "generated_at": "2026-12-19 22:37",
  "kg_scale": {
   "faults": 32,
   "causes": 100,
@@ -32,8 +32,8 @@
      "pass_rate": 100.0
     }
    },
-   "avg_latency_ms": 0.3,
-   "max_latency_ms": 1.45,
+   "avg_latency_ms": 0.33,
+   "max_latency_ms": 1.58,
    "failures": []
   },
   "cases": [
@@ -953,7 +953,7 @@
    "finished_ok": 32,
    "total_causes": 100,
    "total_steps": 86,
-   "avg_match_ms": 0.27,
+   "avg_match_ms": 0.3,
    "avg_rank_ms": 0.01,
    "avg_causes_per_fault": 3.1,
    "avg_steps_per_cause": 0.9

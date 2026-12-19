@@ -32,6 +32,7 @@ import observability  # noqa: E402
 import store  # noqa: E402
 from kg.graph import _beta_params, next_seq_id  # noqa: E402
 from kg_review import (  # noqa: E402
+    _VERSIONS_LOCK,
     _is_stale,
     _read_queue,
     approve,
@@ -42,13 +43,23 @@ from kg_review import (  # noqa: E402
 )
 from steps import build_step  # noqa: E402
 from tools import DATA_DIR, predict_maintenance  # noqa: E402
-from vision import MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, VisionAnalyzer, VisionError, prepare_image  # noqa: E402
+from vision import (  # noqa: E402
+    MAX_IMAGE_BYTES,
+    MAX_REQUEST_BYTES,
+    VisionAnalyzer,
+    VisionError,
+    invalidate_code_table,
+    prepare_image,
+)
 
 app = Flask(__name__, static_folder="static")
+MAX_UPLOAD_BYTES = int(os.environ.get("MAINT_MAX_UPLOAD_MB", "16")) * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 STATE_DIR = Path(__file__).parent / "data"
 _AGENTS: dict[str, MaintAgent] = {}                     # 会话ID -> Agent 实例
 _SESSION_LOCKS: dict[str, threading.Lock] = {}         # 会话ID -> 独立会话锁（避免全局卡死）
 _AGENTS_LOCK = threading.Lock()
+_KNOWLEDGE_LOCK = threading.RLock()                     # 图谱与检索器初始化/热重载锁
 _AGENTS_MAX = 30                                        # 进程内缓存上限，超出淘汰最早会话
 _KG = None                                              # 全局共享：故障树知识图谱
 _RETRIEVER = None                                       # 全局共享：文档检索器
@@ -58,6 +69,8 @@ ALLOWED_UPLOAD_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".txt", ".csv",
 INLINE_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 CHAT_RATE_LIMIT = int(os.environ.get("MAINT_RATE_LIMIT_CHAT", "20"))
 VISION_RATE_LIMIT = int(os.environ.get("MAINT_RATE_LIMIT_VISION", "10"))
+DRAFT_RATE_LIMIT = int(os.environ.get("MAINT_RATE_LIMIT_DRAFT", "15"))
+_RATE_BUCKETS_MAX = 512
 
 
 class _RateLimiter:
@@ -73,6 +86,12 @@ class _RateLimiter:
         now = time.monotonic()
         cutoff = now - window_sec
         with self._lock:
+            if len(self._buckets) >= _RATE_BUCKETS_MAX and key not in self._buckets:
+                expired = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                for k in expired:
+                    self._buckets.pop(k, None)
+                while len(self._buckets) >= _RATE_BUCKETS_MAX:
+                    self._buckets.pop(next(iter(self._buckets)), None)
             q = self._buckets.setdefault(key, deque())
             while q and q[0] <= cutoff:
                 q.popleft()
@@ -90,22 +109,26 @@ _RATE_LIMITER = _RateLimiter()
 
 
 def _shared_knowledge():
-    """知识层全局唯一：任一会话修改图谱，其他会话立即可见。"""
+    """知识层全局唯一：任一会话修改图谱，其他会话立即可见（双重检查锁防多线程并发重复构建）。"""
     global _KG, _RETRIEVER
     if _KG is None:
-        from kg.graph import FaultTree
-        from rag.retriever import HybridRetriever
-        _KG = FaultTree()
-        _RETRIEVER = HybridRetriever.from_env()
+        with _KNOWLEDGE_LOCK:
+            if _KG is None:
+                from kg.graph import FaultTree
+                from rag.retriever import HybridRetriever
+                _KG = FaultTree()
+                _RETRIEVER = HybridRetriever.from_env()
     return _KG, _RETRIEVER
 
 
 def _reload_knowledge():
-    """同时热重载图谱与 RAG 检索索引（审核并入/复现强化/回滚后调用）。"""
-    kg_obj, ret_obj = _shared_knowledge()
-    kg_obj.reload()
-    if hasattr(ret_obj, "reload"):
-        ret_obj.reload()
+    """同时热重载图谱、RAG 检索索引与视觉码表缓存（审核并入/复现强化/回滚后调用）。"""
+    with _KNOWLEDGE_LOCK:
+        kg_obj, ret_obj = _shared_knowledge()
+        kg_obj.reload()
+        if hasattr(ret_obj, "reload"):
+            ret_obj.reload()
+        invalidate_code_table()
 
 # ---------- 用户体系（企业化改造：账号登录 + 角色分级；演示口令保留） ----------
 # 演示口令通过环境变量 MAINT_AGENT_PASS 修改；默认口令 maint2026
@@ -180,6 +203,14 @@ def vision_upload_guard():
     if request.path == "/api/vision/analyze" and (request.content_length or 0) > MAX_REQUEST_BYTES:
         return jsonify({"error": "照片请求过大，请选择 6MB 以内的图片"}), 413
     return None
+
+
+@app.errorhandler(413)
+def handle_request_entity_too_large(_err):
+    if request.path == "/api/vision/analyze":
+        return jsonify({"error": "照片请求过大，请选择 6MB 以内的图片"}), 413
+    max_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+    return jsonify({"error": f"上传文件过大，请选择 {max_mb}MB 以内的文件"}), 413
 
 
 @app.get("/login")
@@ -506,6 +537,28 @@ def _sync_conversation(message: str, reply: str, agent: MaintAgent) -> dict:
         return {"error": str(e)}
 
 
+_REPAIR_ID_RE = re.compile(r"维修记录已入库：(R-\d{8}-\d{3,})")
+
+
+def _extract_turn_repair_ids(agent) -> list[str]:
+    """提取当前轮次中经 log_repair 入库的记录编号，确保已验证修复案例自动触发后台 AI 草案抽取。"""
+    trace = getattr(agent, "trace", None) or []
+    if not any(str(t).startswith("log_repair") for t in trace):
+        return []
+    msgs = getattr(agent, "messages", None) or []
+    found: list[str] = []
+    for m in reversed(msgs):
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") == "user":
+            break
+        if m.get("role") == "tool":
+            for rid in _REPAIR_ID_RE.findall(str(m.get("content") or "")):
+                if rid not in found:
+                    found.append(rid)
+    return found
+
+
 def _sse_event(event: str, payload: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
@@ -532,10 +585,11 @@ def chat():
         except Exception as e:  # noqa: BLE001 - 将异常转为可读错误响应
             return jsonify({"error": f"调用失败：{e}"}), 500
         _persist_agent_state(sid, agent, username=username)
+        repair_ids = _extract_turn_repair_ids(agent)
     sync = _sync_conversation(message, reply, agent)
     kg_id = sync.get("kg_id")
-    if kg_id:   # AI 预审核：后台为回流案例生成结构化图谱草案，不阻塞对话
-        _spawn_draft_worker(_draft_worker, kg_id)
+    for draft_id in ([kg_id] if kg_id else []) + repair_ids:
+        _spawn_draft_worker(_draft_worker, draft_id)
     step = build_step(reply, getattr(agent, "step", None))
     return jsonify({
         "reply": reply, "trace": agent.trace, "sync": sync,
@@ -581,10 +635,11 @@ def chat_stream():
                     if reply:
                         yield _sse_event("token", {"type": "token", "text": reply})
                 _persist_agent_state(sid, agent, username=username)
+                repair_ids = _extract_turn_repair_ids(agent)
             sync = _sync_conversation(message, reply, agent)
             kg_id = sync.get("kg_id")
-            if kg_id:
-                _spawn_draft_worker(_draft_worker, kg_id)
+            for draft_id in ([kg_id] if kg_id else []) + repair_ids:
+                _spawn_draft_worker(_draft_worker, draft_id)
             step = build_step(reply, getattr(agent, "step", None))
             yield _sse_event("final", {
                 "reply": reply,
@@ -840,8 +895,12 @@ def _draft_retry(record_id: str):
 
 
 @app.post("/api/pending/draft")
+@require_admin
 def pending_draft():
-    """AI 预审核：为回流案例生成/重新生成结构化图谱草案。"""
+    """AI 预审核：为回流案例生成/重新生成结构化图谱草案（需管理员 + 滑动窗口限流）。"""
+    sid = _session_id()
+    if not _RATE_LIMITER.allow(f"draft:{sid}", DRAFT_RATE_LIMIT):
+        return jsonify({"error": "草案生成请求过于频繁，请稍后再试"}), 429
     data = request.get_json(force=True)
     rid = (data.get("record_id") or "").strip()
     force = bool(data.get("force"))
@@ -916,17 +975,26 @@ CHECKLIST_ITEMS = [
 ]
 
 
+_JSON_STATE_LOCK = _VERSIONS_LOCK   # 与 kg_review 版本日志共用可重入锁，保证多线程读写互斥
+
+
 def _read_json(path: Path, default):
-    if not path.exists():
-        return default
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - 数据文件损坏按空处理，不阻塞页面
-        return default
+    with _JSON_STATE_LOCK:
+        if not path.exists():
+            return default
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - 数据文件损坏按空处理，不阻塞页面
+            return default
 
 
 def _write_json(path: Path, obj):
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = json.dumps(obj, ensure_ascii=False, indent=2)
+    with _JSON_STATE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def _maint_due(task: dict) -> str:
@@ -1114,10 +1182,28 @@ def maint_checklist_toggle():
     day = datetime.now().strftime("%Y-%m-%d")
     recs = _read_json(STATE_DIR / "checklist_records.json", {})
     state = recs.setdefault(day, {})
+    prev = state.get(item_id) or {}
+    if "photo" in data:
+        raw_photo = (data.get("photo") or "").strip()
+        if raw_photo:
+            clean_name = Path(raw_photo).name
+            if (
+                clean_name != raw_photo
+                or "/" in raw_photo
+                or "\\" in raw_photo
+                or Path(clean_name).suffix.lower() not in INLINE_IMAGE_EXTS
+            ):
+                return jsonify({"error": "非法照片文件名"}), 400
+            safe_photo = clean_name
+        else:
+            safe_photo = ""
+    else:
+        safe_photo = prev.get("photo", "")
+    note_val = (data.get("note") or "").strip() if "note" in data else prev.get("note", "")
     state[item_id] = {
         "checked": bool(data.get("checked")),
-        "photo": (data.get("photo") or "").strip(),
-        "note": (data.get("note") or "").strip(),
+        "photo": safe_photo,
+        "note": note_val,
         "time": datetime.now().strftime("%H:%M"),
     }
     _write_json(STATE_DIR / "checklist_records.json", recs)
@@ -1157,6 +1243,7 @@ def _kg_log(action: str) -> str:
         kg.save(action=action)
     except TypeError:
         kg.save()
+    invalidate_code_table()
     ver = kg.data["meta"]["version"]
     log = _read_json(STATE_DIR / "kg_versions.json", [])
     log.insert(0, {"version": ver, "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "action": action})
@@ -1283,16 +1370,28 @@ def kg_cause_save():
         parts = [str(p).strip() for p in (data.get("parts") or []) if str(p).strip() and str(p).strip() in kg.parts]
     else:
         parts = list(kg.causes[cid].get("parts") or [])
+    raw_prob = data.get("prob")
+    try:
+        prob_val = 0.1 if raw_prob in (None, "") else float(raw_prob)
+    except (TypeError, ValueError):
+        return jsonify({"error": "先验概率格式不正确，需为 0~1 数字"}), 400
+    if prob_val != prob_val:
+        return jsonify({"error": "先验概率格式不正确，需为 0~1 数字"}), 400
     fields = {
         "name": name,
         "cost": (data.get("cost") or "中").strip(),
         "risk": (data.get("risk") or "中").strip(),
-        "prob": min(max(float(data.get("prob") or 0.1), 0.0), 1.0),
+        "prob": min(max(prob_val, 0.0), 1.0),
         "check_steps": steps,
         "parts": parts,
     }
     if cid and cid in kg.causes:
         kg.causes[cid].update(fields)
+        if cid not in kg.faults[fault_id]["causes"]:
+            for f_obj in kg.faults.values():
+                if cid in f_obj["causes"]:
+                    f_obj["causes"].remove(cid)
+            kg.faults[fault_id]["causes"].append(cid)
         action = f"更新诱因节点 {name}"
     else:
         cid = kg.add_cause(fault_id, name, steps, fields["cost"], fields["risk"], fields["prob"], parts)
@@ -1327,11 +1426,16 @@ def kg_part_save():
         return jsonify({"error": "备件名称不能为空"}), 400
     kg = _shared_knowledge()[0]
     pid = (data.get("id") or "").strip()
+    raw_stock = data.get("stock")
+    try:
+        stock_val = max(0, int(0 if raw_stock in (None, "") else raw_stock))
+    except (TypeError, ValueError):
+        return jsonify({"error": "库存数量需为非负整数"}), 400
     fields = {
         "name": name,
         "model": (data.get("model") or "以实物铭牌为准").strip(),
         "price_note": (data.get("price_note") or "").strip(),
-        "stock": int(data.get("stock") or 0),
+        "stock": stock_val,
     }
     if pid and pid in kg.parts:
         kg.parts[pid].update(fields)

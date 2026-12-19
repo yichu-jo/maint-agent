@@ -531,8 +531,9 @@ class MaintAgent:
 
             if not msg.tool_calls:
                 self._finalize_fsm()
-                self.messages.append({"role": "assistant", "content": msg.content})
-                return msg.content
+                content = msg.content or ""
+                self.messages.append({"role": "assistant", "content": content})
+                return content
 
             self.messages.append({
                 "role": "assistant",
@@ -547,7 +548,9 @@ class MaintAgent:
                     "content": result,
                 })
         self._finalize_fsm()
-        return "（已达单次任务最大工具调用轮数，请换个问法或直接联系管理员）"
+        fallback_msg = "（已达单次任务最大工具调用轮数，请换个问法或直接联系管理员）"
+        self.messages.append({"role": "assistant", "content": fallback_msg})
+        return fallback_msg
 
     def chat_stream(self, user_input: str, max_rounds: int = 8):
         """全链路流式推理生成器：实时推送 tool_start / tool_end / fsm_alert / token / done 事件。"""
@@ -643,6 +646,7 @@ class MaintAgent:
 
         self._finalize_fsm()
         fallback_msg = "（已达单次任务最大工具调用轮数，请换个问法或直接联系管理员）"
+        self.messages.append({"role": "assistant", "content": fallback_msg})
         if ttft_ms is None:
             ttft_ms = int((time.perf_counter() - t0) * 1000)
         yield {"type": "token", "text": fallback_msg}

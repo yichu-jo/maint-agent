@@ -239,6 +239,200 @@ class AuditRegressionTests(unittest.TestCase):
         for cid, c in kg.causes.items():
             self.assertGreaterEqual(len(c["check_steps"]), 2, f"{cid} 步骤不足 2 步")
 
+    def test_frontend_quote_escaping_and_docker_hybrid_rag(self):
+        """前端 escapeHtml 必须转义单双引号且动态按钮用 dataset 传参；Dockerfile 默认启用 hybrid_local。"""
+        import re
+        static_dir = Path(__file__).parent / "static"
+        for page in sorted(static_dir.glob("*.html")):
+            html = page.read_text(encoding="utf-8")
+            if "function escapeHtml" in html:
+                self.assertNotIn("d.textContent = s; return d.innerHTML", html, page.name)
+                self.assertIn("&#39;", html, page.name)
+            # 严禁在 onclick 等内联 JS 字符串字面量中直接拼接 '${esc(...)}' 或 '${escapeHtml(...)}'
+            self.assertIsNone(
+                re.search(r"""on(?:click|change)\s*=\s*"[^"]*'\$\{(?:esc|escapeHtml)\(""", html),
+                f"{page.name} 存在内联事件引号逃逸风险",
+            )
+        dockerfile = (Path(__file__).parent / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("ENV MAINT_RAG_MODE=hybrid_local", dockerfile)
+
+    def test_log_repair_spawns_draft_and_pending_draft_rbac_and_upload_limits(self):
+        """log_repair 自动触发草案线程；/api/pending/draft 强制 admin+限流；点检照片防穿越且保图；上传超限返 JSON 413。"""
+        import io
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            orig_store = store.swap_db_for_test(tmp / "maint.db")
+            orig_auth = auth_hub.swap_db_for_test(tmp / "users.db")
+            orig_limit = webapp.app.config.get("MAX_CONTENT_LENGTH")
+            webapp._RATE_LIMITER.reset()
+            try:
+                auth_hub.ensure_seed()
+                spawned = []
+                fake_agent = SimpleNamespace(
+                    kg=SimpleNamespace(match_fault=lambda _t: None),
+                    trace=[],
+                    citations=[],
+                    messages=[
+                        {"role": "user", "content": "旧轮次"},
+                        {"role": "tool", "content": "维修记录已入库：R-20260101-999（旧）"},
+                        {"role": "user", "content": "修好了，端子紧固后恢复"},
+                        {"role": "assistant", "content": "", "tool_calls": []},
+                        {"role": "tool", "content": "维修记录已入库：R-20261219-001（设备 VMC850）"},
+                        {"role": "assistant", "content": "已为您登记 R-20261219-001"},
+                    ],
+                )
+                fake_agent.chat = lambda _m: (
+                    fake_agent.trace.append("log_repair({'device': 'VMC850'})")
+                    or "已为您登记 R-20261219-001"
+                )
+                fake_agent.trace.append("log_repair({'device': 'VMC850'})")
+                self.assertEqual(webapp._extract_turn_repair_ids(fake_agent), ["R-20261219-001"])
+
+                c = webapp.app.test_client()
+                with c.session_transaction() as sess:
+                    sess["auth"] = True
+                    sess["sid"] = "worker-sess"
+                    sess["user"] = {"username": "worker", "role": "worker", "display_name": "工人"}
+
+                with patch.object(webapp, "get_agent", return_value=fake_agent), \
+                     patch.object(webapp, "_spawn_draft_worker", side_effect=lambda _fn, rid: spawned.append(rid)):
+                    r_chat = c.post("/api/chat", json={"message": "修好了"})
+                self.assertEqual(r_chat.status_code, 200)
+                self.assertEqual(spawned, ["R-20261219-001"])
+
+                # worker 访问 /api/pending/draft 必须 403
+                self.assertEqual(c.post("/api/pending/draft", json={"record_id": "R-1"}).status_code, 403)
+
+                # 点检照片路径穿越/非图片拦截，且单纯切换勾选不丢失既有合法照片
+                with patch.object(webapp, "STATE_DIR", tmp):
+                    bad1 = c.post("/api/maint/checklist/toggle", json={"item_id": "CK1", "checked": True, "photo": "../evil.png"})
+                    bad2 = c.post("/api/maint/checklist/toggle", json={"item_id": "CK1", "checked": True, "photo": "xss.html"})
+                    self.assertEqual(bad1.status_code, 400)
+                    self.assertEqual(bad2.status_code, 400)
+                    ok1 = c.post("/api/maint/checklist/toggle", json={"item_id": "CK1", "checked": True, "photo": "20261219_abc123.jpg", "note": "现场实拍"})
+                    self.assertEqual(ok1.status_code, 200)
+                    ok2 = c.post("/api/maint/checklist/toggle", json={"item_id": "CK1", "checked": False})
+                    self.assertEqual(ok2.status_code, 200)
+                    ck_items = {it["id"]: it for it in c.get("/api/maint/checklist").get_json()["items"]}
+                    self.assertEqual(ck_items["CK1"]["photo"], "20261219_abc123.jpg")
+                    self.assertEqual(ck_items["CK1"]["note"], "现场实拍")
+
+                # 上传超 MAX_CONTENT_LENGTH 返回可读 JSON 413
+                webapp.app.config["MAX_CONTENT_LENGTH"] = 1024
+                big = c.post("/api/upload", data={"file": (io.BytesIO(b"x" * 2048), "big.jpg")}, content_type="multipart/form-data")
+                self.assertEqual(big.status_code, 413)
+                self.assertIn("过大", big.get_json()["error"])
+
+                # admin 调用 /api/pending/draft 受滑动窗口限流保护
+                with c.session_transaction() as sess:
+                    sess["sid"] = "admin-draft-rl"
+                    sess["user"] = {"username": "admin", "role": "admin", "display_name": "管理员"}
+                with patch.object(webapp, "DRAFT_RATE_LIMIT", 1), \
+                     patch.object(webapp, "ensure_draft", return_value=None):
+                    self.assertEqual(c.post("/api/pending/draft", json={"record_id": "NO_SUCH"}).status_code, 404)
+                    rl = c.post("/api/pending/draft", json={"record_id": "NO_SUCH"})
+                    self.assertEqual(rl.status_code, 429)
+            finally:
+                webapp.app.config["MAX_CONTENT_LENGTH"] = orig_limit
+                webapp._RATE_LIMITER.reset()
+                store.restore_db_for_test(orig_store)
+                auth_hub.restore_db_for_test(orig_auth)
+
+    def test_cause_reparent_numeric_validation_vision_cache_and_agent_edge_cases(self):
+        """诱因跨故障迁移、prob=0 与非法数值校验、视觉码表缓存热失效、限流桶淘汰与 Agent 空回复/满轮兜底。"""
+        from types import SimpleNamespace
+        import vision
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            tmp_kg = tmp / "fault_tree.json"
+            shutil.copy2(kg_graph.KG_PATH, tmp_kg)
+            orig_kg, orig_ret = webapp._KG, webapp._RETRIEVER
+            orig_kg_path = kg_graph.KG_PATH
+            orig_ft_vision = vision.FAULT_TREE_PATH
+            orig_store = store.swap_db_for_test(tmp / "maint.db")
+            orig_auth = auth_hub.swap_db_for_test(tmp / "users.db")
+            kg_graph.KG_PATH = tmp_kg
+            vision.FAULT_TREE_PATH = tmp_kg
+            vision.invalidate_code_table()
+            webapp._KG = None
+            webapp._RETRIEVER = None
+            try:
+                auth_hub.ensure_seed()
+                c = webapp.app.test_client()
+                with c.session_transaction() as sess:
+                    sess["auth"] = True
+                    sess["sid"] = "admin-edge"
+                    sess["user"] = {"username": "admin", "role": "admin", "display_name": "管理员"}
+
+                with patch.object(webapp, "STATE_DIR", tmp):
+                    # 先预热视觉码表，再新增带新报警码 M987 的故障，验证缓存自动失效刷新
+                    self.assertNotIn("M987", vision.alarm_code_table())
+                    rf = c.post("/api/kg/fault/save", json={"name": "测试空诱因故障", "device": "CK6140", "alarm_codes": "M987"})
+                    self.assertEqual(rf.status_code, 200)
+                    new_fid = rf.get_json()["id"]
+                    self.assertIn("M987", vision.alarm_code_table())
+
+                    # 空诱因故障在 log_adapter 中不空指针，且生成待排查确认工单
+                    alert_txt = log_adapter.parse_and_alert("2026-12-19 ALARM M987 异常", webapp._shared_knowledge()[0])
+                    self.assertIn("工单已生成", alert_txt)
+                    self.assertEqual(store.list_workorders()[0]["初步判断原因"], "待排查确认")
+
+                    # 非法数值返回 400；prob=0 不被吞为 0.1；负库存钳制为 0
+                    self.assertEqual(c.post("/api/kg/cause/save", json={"fault_id": new_fid, "name": "c", "prob": "abc"}).status_code, 400)
+                    self.assertEqual(c.post("/api/kg/part/save", json={"name": "p", "stock": "abc"}).status_code, 400)
+                    rp = c.post("/api/kg/part/save", json={"name": "测试备件", "stock": -5})
+                    self.assertEqual(rp.status_code, 200)
+                    self.assertEqual(webapp._shared_knowledge()[0].parts[rp.get_json()["id"]]["stock"], 0)
+
+                    rc = c.post("/api/kg/cause/save", json={"fault_id": new_fid, "name": "可迁移诱因", "prob": 0, "check_steps": ["步骤1", "步骤2"]})
+                    cid = rc.get_json()["id"]
+                    self.assertEqual(webapp._shared_knowledge()[0].causes[cid]["prob"], 0.0)
+                    self.assertIn(cid, webapp._shared_knowledge()[0].faults[new_fid]["causes"])
+
+                    # 修改诱因所属故障到 F_LUB_PRESSURE，旧故障自动移除、新故障自动挂载
+                    rc_move = c.post("/api/kg/cause/save", json={"id": cid, "fault_id": "F_LUB_PRESSURE", "name": "可迁移诱因", "prob": 0.25, "check_steps": ["步骤1", "步骤2"]})
+                    self.assertEqual(rc_move.status_code, 200)
+                    self.assertNotIn(cid, webapp._shared_knowledge()[0].faults[new_fid]["causes"])
+                    self.assertIn(cid, webapp._shared_knowledge()[0].faults["F_LUB_PRESSURE"]["causes"])
+
+                    # 原子 JSON 写入不残留 .tmp
+                    self.assertEqual(list(tmp.glob("*.tmp")), [])
+            finally:
+                vision.FAULT_TREE_PATH = orig_ft_vision
+                vision.invalidate_code_table()
+                store.restore_db_for_test(orig_store)
+                auth_hub.restore_db_for_test(orig_auth)
+                kg_graph.KG_PATH = orig_kg_path
+                webapp._KG = orig_kg
+                webapp._RETRIEVER = orig_ret
+
+        # 限流器桶上限控制
+        rl = webapp._RateLimiter()
+        for i in range(webapp._RATE_BUCKETS_MAX + 50):
+            rl.allow(f"sid-{i}", 5)
+        self.assertLessEqual(len(rl._buckets), webapp._RATE_BUCKETS_MAX)
+
+        # MaintAgent: msg.content=None 转空串，max_rounds 耗尽追加 assistant 历史
+        ag = MaintAgent(api_key="sk-fake")
+        none_resp = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=None, tool_calls=None))], usage=None)
+        with patch.object(ag, "_call_llm", return_value=none_resp):
+            self.assertEqual(ag.chat("你好"), "")
+            self.assertEqual(ag.messages[-1], {"role": "assistant", "content": ""})
+
+        tc_obj = SimpleNamespace(
+            id="call_1",
+            function=SimpleNamespace(name="step_progress", arguments="{}"),
+            model_dump=lambda: {"id": "call_1", "type": "function", "function": {"name": "step_progress", "arguments": "{}"}},
+        )
+        loop_resp = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=[tc_obj]))], usage=None)
+        with patch.object(ag, "_call_llm", return_value=loop_resp):
+            out = ag.chat("查进度", max_rounds=1)
+            self.assertIn("最大工具调用轮数", out)
+            self.assertEqual(ag.messages[-1], {"role": "assistant", "content": out})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

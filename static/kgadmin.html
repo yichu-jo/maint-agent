@@ -527,7 +527,7 @@ function renderDevPills() {
   const devs = kgData.meta.devices || [];
   el.innerHTML = `<span class="dev-label">设备</span>` +
     [`<button class="dev-pill${!kgFilter ? " active" : ""}" onclick="setFilter('')">全部</button>`]
-    .concat(devs.map(d => `<button class="dev-pill${kgFilter === d ? " active" : ""}" onclick="setFilter('${esc(d)}')">${esc(d)}</button>`))
+    .concat(devs.map(d => `<button class="dev-pill${kgFilter === d ? " active" : ""}" data-dev="${esc(d)}" onclick="setFilter(this.dataset.dev)">${esc(d)}</button>`))
     .join("");
 }
 function setFilter(d) { kgFilter = d; buildGraph(); }
@@ -599,9 +599,9 @@ function startDrag(ev, node) {
 function editNode(type, id) {
   switchKgTab(document.querySelector("#view-kg .mini-tabs button"), "edit");
   const el = $("kgtab-edit");
-  const devOpts = dv => (kgData.meta.devices || []).map(d => `<option${d === dv ? " selected" : ""}>${d}</option>`).join("");
+  const devOpts = dv => (kgData.meta.devices || []).map(d => `<option value="${esc(d)}"${d === dv ? " selected" : ""}>${esc(d)}</option>`).join("");
   const partOpts = (sel, multi) => Object.entries(kgData.parts).map(([pid, p]) =>
-    `<option value="${pid}"${multi && sel.includes(pid) ? " selected" : ""}>${esc(p.name)}</option>`).join("");
+    `<option value="${esc(pid)}"${multi && sel.includes(pid) ? " selected" : ""}>${esc(p.name)}</option>`).join("");
   if (type === "fault") {
     const f = id ? kgData.faults[id] : null;
     if (id && !f) return;
@@ -618,7 +618,7 @@ function editNode(type, id) {
         <div class="full"><label>标签分类（逗号分隔）</label><input id="ef-tags" value="${f ? esc((f.tags || []).join(",")) : ""}" placeholder="如：主轴, 温度类"></div>
         <div class="full">
           <button class="mini-btn" onclick="saveNode('fault')">保存（图谱版本 +0.1）</button>
-          ${f ? `<button class="mini-btn danger" onclick="deleteNode('fault','${esc(id)}')">删除该故障</button>` : ""}
+          ${f ? `<button class="mini-btn danger" data-id="${esc(id)}" onclick="deleteNode('fault',this.dataset.id)">删除该故障</button>` : ""}
         </div>
       </div>`;
   } else if (type === "cause") {
@@ -626,7 +626,7 @@ function editNode(type, id) {
     if (id && !c) return;
     let faultId = "";
     if (c) faultId = (Object.entries(kgData.faults).find(([, f]) => f.causes.includes(id)) || [])[0] || "";
-    const faultOpts = fid => Object.entries(kgData.faults).map(([k, f]) => `<option value="${k}"${k === fid ? " selected" : ""}>${esc(f.name)}（${f.device}）</option>`).join("");
+    const faultOpts = fid => Object.entries(kgData.faults).map(([k, f]) => `<option value="${esc(k)}"${k === fid ? " selected" : ""}>${esc(f.name)}（${esc(f.device)}）</option>`).join("");
     el.innerHTML = `
       <h3 style="color:var(--brand2)">${c ? "编辑诱因节点" : "新增诱因节点"}</h3>
       <div class="form-grid">
@@ -642,7 +642,7 @@ function editNode(type, id) {
         <div class="full"><label>涉及备件（Ctrl 多选）</label><select id="ec-parts" multiple size="4">${partOpts(c ? c.parts : [], true)}</select></div>
         <div class="full">
           <button class="mini-btn" onclick="saveNode('cause')">保存（图谱版本 +0.1）</button>
-          ${c ? `<button class="mini-btn danger" onclick="deleteNode('cause','${esc(id)}')">删除该诱因</button>` : ""}
+          ${c ? `<button class="mini-btn danger" data-id="${esc(id)}" onclick="deleteNode('cause',this.dataset.id)">删除该诱因</button>` : ""}
         </div>
       </div>`;
   } else if (type === "part") {
@@ -655,10 +655,10 @@ function editNode(type, id) {
         <div class="full"><label>备件名称 *</label><input id="ep-name" value="${p ? esc(p.name) : ""}"></div>
         <div class="full"><label>型号</label><input id="ep-model" value="${p ? esc(p.model) : ""}"></div>
         <div><label>价格 / 说明</label><input id="ep-price" value="${p ? esc(p.price_note) : ""}"></div>
-        <div><label>库存</label><input id="ep-stock" type="number" value="${p ? p.stock : 0}"></div>
+        <div><label>库存</label><input id="ep-stock" type="number" min="0" value="${p ? Number(p.stock) || 0 : 0}"></div>
         <div class="full">
           <button class="mini-btn" onclick="saveNode('part')">保存（图谱版本 +0.1）</button>
-          ${p ? `<button class="mini-btn danger" onclick="deleteNode('part','${esc(id)}')">删除该备件</button>` : ""}
+          ${p ? `<button class="mini-btn danger" data-id="${esc(id)}" onclick="deleteNode('part',this.dataset.id)">删除该备件</button>` : ""}
         </div>
       </div>`;
   }
@@ -703,21 +703,24 @@ function renderCases() {
   const allTags = [...new Set(Object.values(kgData.faults).flatMap(f => f.tags || []))];
   let html = `<div class="kv" style="margin-bottom:10px">标签分类：
     ${allTags.length ? allTags.map(t => `<span class="tag" style="color:var(--brand2)">${esc(t)}</span>`).join("") : '<span class="tag">暂无标签（点击下方 ＋添加标签）</span>'}</div>`;
-  html += Object.entries(kgData.faults).map(([fid, f]) => `
+  html += Object.entries(kgData.faults).map(([fid, f]) => {
+    const efid = esc(fid);
+    return `
     <div class="row-card"><div class="head"><b>${esc(f.name)}</b>
         <span style="display:flex;gap:6px;align-items:center">
-          <button class="mini-btn" onclick="editNode('fault','${fid}')">编辑</button>
-          <button class="mini-btn danger" onclick="deleteNode('fault','${fid}')">删除</button>
+          <button class="mini-btn" data-fid="${efid}" onclick="editNode('fault',this.dataset.fid)">编辑</button>
+          <button class="mini-btn danger" data-fid="${efid}" onclick="deleteNode('fault',this.dataset.fid)">删除</button>
         </span></div>
-      <div class="kv">${esc(f.device)}｜严重度 ${esc(f.severity)}｜诱因 ${f.causes.length} 条｜报警码 ${esc(f.alarm_codes.join("/"))}</div>
-      <div style="margin-top:5px">${(f.tags || []).map(t => `<span class="tag">${esc(t)}<span class="tag-x" onclick="removeTag('${fid}','${esc(t)}')">✕</span></span>`).join("")}
-        <span class="tag" style="cursor:pointer;color:var(--brand2)" onclick="addTag('${fid}')">＋标签</span></div>
+      <div class="kv">${esc(f.device)}｜严重度 ${esc(f.severity)}｜诱因 ${f.causes.length} 条｜报警码 ${esc((f.alarm_codes || []).join("/"))}</div>
+      <div style="margin-top:5px">${(f.tags || []).map(t => `<span class="tag">${esc(t)}<span class="tag-x" data-fid="${efid}" data-tag="${esc(t)}" onclick="removeTag(this.dataset.fid,this.dataset.tag)">✕</span></span>`).join("")}
+        <span class="tag" style="cursor:pointer;color:var(--brand2)" data-fid="${efid}" onclick="addTag(this.dataset.fid)">＋标签</span></div>
       <div style="margin-top:6px">${f.causes.map(cid => {
         const c = kgData.causes[cid];
-        return c ? `<span class="tag" style="cursor:pointer;margin:2px 4px 2px 0" onclick="editNode('cause','${cid}')">${esc(c.name)} ✎</span>` : "";
+        return c ? `<span class="tag" style="cursor:pointer;margin:2px 4px 2px 0" data-cid="${esc(cid)}" onclick="editNode('cause',this.dataset.cid)">${esc(c.name)} ✎</span>` : "";
       }).join("")}
         <span class="tag" style="cursor:pointer;color:var(--brand2)" onclick="editNode('cause')">＋诱因</span></div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
   el.innerHTML = html;
 }
 
@@ -747,14 +750,14 @@ function renderDocs() {
   const el = $("kgtab-docs");
   el.innerHTML = `
     <div class="form-grid" style="margin:0 0 12px">
-      <div class="full"><label>关联故障</label><select id="doc-fault">${Object.entries(kgData.faults).map(([k, f]) => `<option value="${k}">${esc(f.name)}（${f.device}）</option>`).join("")}</select></div>
+      <div class="full"><label>关联故障</label><select id="doc-fault">${Object.entries(kgData.faults).map(([k, f]) => `<option value="${esc(k)}">${esc(f.name)}（${esc(f.device)}）</option>`).join("")}</select></div>
       <div class="full"><label>上传图纸 / 维修文档</label><input type="file" id="doc-file" onchange="uploadDoc()"></div>
     </div>
     ${kgDocs.length ? kgDocs.map(d => `
       <div class="doc-item"><span style="flex-shrink:0" class="tag">${esc(d.fault_name)}</span>
-        <a href="/uploads/${esc(d.file)}" target="_blank" title="${esc(d.name)}">📄 ${esc(d.name)}</a>
+        <a href="/uploads/${encodeURIComponent(d.file || "")}" target="_blank" rel="noopener" title="${esc(d.name)}">📄 ${esc(d.name)}</a>
         <span style="display:flex;gap:6px;align-items:center;flex-shrink:0"><span class="tag">${esc(d.time)}</span>
-        <button class="del-btn" onclick="delDoc('${d.id}')">删除</button></span></div>`).join("")
+        <button class="del-btn" data-id="${esc(d.id)}" onclick="delDoc(this.dataset.id)">删除</button></span></div>`).join("")
       : '<div class="empty">暂无文档，选择故障后上传</div>'}`;
 }
 
@@ -815,11 +818,11 @@ function renderVersions() {
       ${kgSnapshots.map(s => `
         <div class="ver-item" style="justify-content:space-between">
           <span><span class="vtag">v${esc(s.version)}</span> ${esc(s.action || "变更前快照")} <span class="vtime">${esc(s.created_at)}</span></span>
-          <button class="del-btn" style="color:var(--warn);border-color:rgba(229,165,60,.45)" onclick="rollbackVersion('${esc(s.version)}')">↶ 回滚</button>
+          <button class="del-btn" style="color:var(--warn);border-color:rgba(229,165,60,.45)" data-ver="${esc(s.version)}" onclick="rollbackVersion(this.dataset.ver)">↶ 回滚</button>
         </div>`).join("")}
     </div>` : "";
   $("kgtab-vers").innerHTML = kgData ? `
-    <div class="kv" style="margin-bottom:10px">当前版本：<b style="color:var(--brand2)">v${kgData.meta.version}</b>　每次增删改自动 +0.1，可追溯、可回滚</div>
+    <div class="kv" style="margin-bottom:10px">当前版本：<b style="color:var(--brand2)">v${esc(kgData.meta.version)}</b>　每次增删改自动 +0.1，可追溯、可回滚</div>
     ${snapHtml}
     <div class="kv" style="margin-bottom:6px"><b>变更审计日志</b></div>
     ${kgVersions.length ? kgVersions.map(v => `

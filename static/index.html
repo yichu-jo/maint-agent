@@ -505,7 +505,7 @@ function speakStep(text) {
   speakQueue();
 }
 
-function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+function escapeHtml(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function mdLite(s) {
   return escapeHtml(s)
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
@@ -534,12 +534,12 @@ function renderFsm(fsm) {
   card.style.display = "block";
   card.innerHTML =
     "<div class='fsm-head'><span class='fsm-title'>🛡 防跳步清单</span>" +
-    "<span class='fsm-prog'>" + fsm.progress + "</span></div>" +
+    "<span class='fsm-prog'>" + escapeHtml(fsm.progress || "") + "</span></div>" +
     "<div class='fsm-bar'><div class='fsm-bar-in' style='width:" + pct + "%'></div></div>" +
-    "<div class='fsm-current'><b>当前 · 第 " + (cur.no || "-") + " 步：</b>" + escapeHtml(cur.text || "") +
+    "<div class='fsm-current'><b>当前 · 第 " + escapeHtml(cur.no || "-") + " 步：</b>" + escapeHtml(cur.text || "") +
     (cur.risk ? "<div class='fsm-risk'>⚠ " + escapeHtml(cur.risk) + "</div>" : "") + "</div>" +
     "<div class='fsm-steps'>" + fsm.steps.map(s =>
-      "<div class='fsm-step st-" + s.status + "'>" + FSM_ICON[s.status] + " 第 " + s.no + " 步 · " + escapeHtml(s.text) + "</div>"
+      "<div class='fsm-step st-" + escapeHtml(s.status || "") + "'>" + (FSM_ICON[s.status] || "○") + " 第 " + escapeHtml(s.no) + " 步 · " + escapeHtml(s.text) + "</div>"
     ).join("") + "</div>" +
     "<div class='fsm-hint'>步骤由状态机管控 · 跳步会被拦截 · 高危步骤不可跳过</div>";
 }
@@ -915,7 +915,7 @@ function renderDevices() {
   set.delete("未指定设备");
   const devices = [...set].sort();
   const pills = ["全部", ...devices].map(name =>
-    `<button class="dev-pill${deviceFilter === name ? " active" : ""}" onclick="switchDevice('${escapeHtml(name)}')">${escapeHtml(name)}</button>`
+    `<button class="dev-pill${deviceFilter === name ? " active" : ""}" data-dev="${escapeHtml(name)}" onclick="switchDevice(this.dataset.dev)">${escapeHtml(name)}</button>`
   ).join("");
   $("devbar").innerHTML = '<span class="dev-label">机型：</span>' + pills;
 }
@@ -949,14 +949,14 @@ function renderKG(kg) {
     card.className = "fault-card";
     const causes = f.causes
       .map((cid, i) => {
-        const c = kg.causes[cid];
-        return `<div class="cause"><span class="num">${i + 1}</span>${c.name}｜成本${c.cost}｜先验${c.prob}</div>`;
+        const c = kg.causes[cid] || {};
+        return `<div class="cause"><span class="num">${i + 1}</span>${escapeHtml(c.name || cid)}｜成本${escapeHtml(c.cost || "-")}｜先验${escapeHtml(c.prob)}</div>`;
       }).join("");
-    card.innerHTML = `<h3>${f.name}<span class="tag">${f.device}</span><span class="tag">报警码 ${f.alarm_codes.join("/")}</span><span class="tag">严重度 ${f.severity}</span></h3>${causes}`;
+    card.innerHTML = `<h3>${escapeHtml(f.name)}<span class="tag">${escapeHtml(f.device)}</span><span class="tag">报警码 ${escapeHtml((f.alarm_codes || []).join("/"))}</span><span class="tag">严重度 ${escapeHtml(f.severity)}</span></h3>${causes}`;
     el.appendChild(card);
   }
   if (!el.querySelector(".fault-card")) {
-    el.insertAdjacentHTML("beforeend", `<div class="empty">${deviceFilter} 暂无图谱故障节点</div>`);
+    el.insertAdjacentHTML("beforeend", `<div class="empty">${escapeHtml(deviceFilter)} 暂无图谱故障节点</div>`);
   }
 }
 
@@ -964,7 +964,7 @@ function renderOrders(orders) {
   const el = $("tab1");
   const list = orders.filter(o => devMatch(o["设备"]));
   if (!list.length) {
-    el.innerHTML = `<div class="empty">${deviceFilter === "全部" ? "暂无工单，对话报修后自动生成" : deviceFilter + " 暂无工单，对话报修后自动生成"}</div>`;
+    el.innerHTML = `<div class="empty">${deviceFilter === "全部" ? "暂无工单，对话报修后自动生成" : escapeHtml(deviceFilter) + " 暂无工单，对话报修后自动生成"}</div>`;
     return;
   }
   el.innerHTML = list.map(o => {
@@ -982,7 +982,7 @@ function renderOrders(orders) {
       <div class="head"><b>${woNo}</b>
         <span style="display:flex;align-items:center;gap:6px">
           <span class="pill mid">${prio}优先 · ${status}</span>
-          <button class="del-btn" onclick="delWorkorder('${woNo}')">删除</button>
+          <button class="del-btn" data-id="${woNo}" onclick="delWorkorder(this.dataset.id)">删除</button>
         </span>
       </div>
       <div class="kv">设备：${dev}｜创建：${created}${src}<br>故障：${desc}<br>初判：${cause}${parts}</div>
@@ -993,9 +993,10 @@ function renderOrders(orders) {
 function renderParts(parts) {
   const el = $("tab2");
   el.innerHTML = "<h3 style='font-size:13px;color:var(--muted);margin-bottom:10px'>备件库存（全厂共用）</h3>" + parts.map(p => {
-    const pill = p.stock > 0 ? `<span class="pill ok">库存 ${p.stock}</span>` : `<span class="pill zero">缺货</span>`;
-    return `<div class="row-card"><div class="head"><b>${p.name}</b>${pill}</div>
-      <div class="kv">${p.model}｜${p.location}<br>${p.price_note}</div></div>`;
+    const stockNum = Number(p.stock) || 0;
+    const pill = stockNum > 0 ? `<span class="pill ok">库存 ${stockNum}</span>` : `<span class="pill zero">缺货</span>`;
+    return `<div class="row-card"><div class="head"><b>${escapeHtml(p.name)}</b>${pill}</div>
+      <div class="kv">${escapeHtml(p.model)}｜${escapeHtml(p.location)}<br>${escapeHtml(p.price_note)}</div></div>`;
   }).join("");
 }
 
@@ -1003,15 +1004,18 @@ function renderConvParts(log) {
   const el = $("tab2");
   const list = log.filter(r => devMatch(r.device));
   el.innerHTML += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">对话关联备件（自动同步，${list.length}）</h3>` +
-    (list.length ? list.map(r => `
-    <div class="row-card"><div class="head"><b>${r.id}</b>
+    (list.length ? list.map(r => {
+      const rid = escapeHtml(r.id || "");
+      return `
+    <div class="row-card"><div class="head"><b>${rid}</b>
         <span style="display:flex;align-items:center;gap:6px">
-          <span class="tag">${r.time}</span>
-          <button class="del-btn" onclick="delPartsLog('${r.id}')">删除</button>
+          <span class="tag">${escapeHtml(r.time || "")}</span>
+          <button class="del-btn" data-id="${rid}" onclick="delPartsLog(this.dataset.id)">删除</button>
         </span>
       </div>
-      <div class="kv">${r.device}｜${escapeHtml(r.fault)}${r.wo_no ? "｜关联工单 " + r.wo_no : ""}<br>涉及备件：${r.parts && r.parts.length ? r.parts.join("、") : "未涉及备件更换"}</div>
-    </div>`).join("") : `<div class="empty">${deviceFilter === "全部" ? "暂无记录，对话报修后自动同步" : deviceFilter + " 暂无对话关联备件记录"}</div>`);
+      <div class="kv">${escapeHtml(r.device || "")}｜${escapeHtml(r.fault || "")}${r.wo_no ? "｜关联工单 " + escapeHtml(r.wo_no) : ""}<br>涉及备件：${r.parts && r.parts.length ? escapeHtml(r.parts.join("、")) : "未涉及备件更换"}</div>
+    </div>`;
+    }).join("") : `<div class="empty">${deviceFilter === "全部" ? "暂无记录，对话报修后自动同步" : escapeHtml(deviceFilter) + " 暂无对话关联备件记录"}</div>`);
 }
 
 function renderPredict(text) {
@@ -1043,43 +1047,47 @@ function renderPending(pending) {
   html += `<h3 style="font-size:13px;color:var(--warn);margin-bottom:10px">待人工审核（${pend.length}）</h3>`;
   html += pend.length ? pend.map(p => {
     const st = p.status || "";
+    const rid = escapeHtml(p.record_id || "");
     let draftHtml = "";
     if (st.includes("正在抽取")) {
-      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜正在把维修记录抽取为结构化图谱草案…<button class="del-btn" style="margin-left:8px" onclick="regenDraft('${p.record_id}')">重新抽取</button></div>`;
+      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜正在把维修记录抽取为结构化图谱草案…<button class="del-btn" style="margin-left:8px" data-id="${rid}" onclick="regenDraft(this.dataset.id)">重新抽取</button></div>`;
     } else if (p.draft) {
       const d = p.draft;
       draftHtml = `<div class="kg-draft">
         <div class="kg-draft-head"><b>🤖 AI 预审核草案</b><span class="tag">置信度 ${escapeHtml(d.confidence)}</span></div>
         <div class="kv">目标故障：${d.fault_id === "NEW" ? "🆕 新建「" + escapeHtml(d.fault_name || "") + "」" : escapeHtml(d.fault_id) + "（并入已有故障）"}<br>
-        诱因：${escapeHtml(d.cause_name)}｜成本 ${escapeHtml(d.cost)}｜风险 ${escapeHtml(d.risk)}｜先验概率 ${d.prob}<br>
+        诱因：${escapeHtml(d.cause_name)}｜成本 ${escapeHtml(d.cost)}｜风险 ${escapeHtml(d.risk)}｜先验概率 ${escapeHtml(d.prob)}<br>
         排查步骤：${(d.check_steps || []).map((s, i) => `<br>&nbsp;&nbsp;${i + 1}. ${escapeHtml(s)}`).join("")}
         ${d.tags && d.tags.length ? `<br>标签：${d.tags.map(escapeHtml).join("、")}` : ""}</div>
         ${p.auto_note ? `<div class="kv" style="color:var(--warn);margin-top:6px">⚠️ ${escapeHtml(p.auto_note)}——转人工确认</div>` : ""}
-        <div style="margin-top:6px"><button class="del-btn" onclick="regenDraft('${p.record_id}')">↻ 重新抽取</button></div></div>`;
+        <div style="margin-top:6px"><button class="del-btn" data-id="${rid}" onclick="regenDraft(this.dataset.id)">↻ 重新抽取</button></div></div>`;
     } else if (st.includes("草案生成失败")) {
-      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜草案生成失败（${escapeHtml(p.draft_error || "模型调用异常")}）<button class="del-btn" style="margin-left:8px" onclick="regenDraft('${p.record_id}')">重新抽取</button></div>`;
+      draftHtml = `<div class="kg-draft"><b>🤖 AI 预审核</b>｜草案生成失败（${escapeHtml(p.draft_error || "模型调用异常")}）<button class="del-btn" style="margin-left:8px" data-id="${rid}" onclick="regenDraft(this.dataset.id)">重新抽取</button></div>`;
     }
     return `
-    <div class="row-card"><div class="head"><b>${p.record_id}</b>
+    <div class="row-card"><div class="head"><b>${rid}</b>
         <span style="display:flex;align-items:center;gap:6px">
-          <span class="pill mid">${p.status}</span>
-          <button class="del-btn" onclick="delPending('${p.record_id}')">删除</button>
+          <span class="pill mid">${escapeHtml(p.status || "")}</span>
+          <button class="del-btn" data-id="${rid}" onclick="delPending(this.dataset.id)">删除</button>
         </span>
       </div>
-      <div class="kv">${p.device}｜${escapeHtml(p.fault)}${p.source ? "｜" + p.source : ""}<br>根因：${escapeHtml(p.root_cause)}<br>处置：${escapeHtml(p.action)}</div>
+      <div class="kv">${escapeHtml(p.device || "")}｜${escapeHtml(p.fault || "")}${p.source ? "｜" + escapeHtml(p.source) : ""}<br>根因：${escapeHtml(p.root_cause || "")}<br>处置：${escapeHtml(p.action || "")}</div>
       ${draftHtml}
-      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="approve-btn" onclick="approveCase('${p.record_id}')">✓ 审核通过，并入故障树图谱</button>${p.matched_cause_id ? `<button class="approve-btn" style="background:rgba(229,165,60,.16);color:var(--warn);border-color:rgba(229,165,60,.45)" onclick="reinforceCase('${p.record_id}')">⚡ 复现强化贝叶斯后验</button>` : ""}</div></div>`;
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="approve-btn" data-id="${rid}" onclick="approveCase(this.dataset.id)">✓ 审核通过，并入故障树图谱</button>${p.matched_cause_id ? `<button class="approve-btn" style="background:rgba(229,165,60,.16);color:var(--warn);border-color:rgba(229,165,60,.45)" data-id="${rid}" onclick="reinforceCase(this.dataset.id)">⚡ 复现强化贝叶斯后验</button>` : ""}</div></div>`;
   }).join("")
     : '<div class="empty">队列为空，维修确认或对话报修后自动进入</div>';
   html += `<h3 style="font-size:13px;color:var(--brand2);margin:16px 0 10px">已并入图谱 / 已驳回（${merged.length}）</h3>`;
-  html += merged.length ? merged.map(p => `
-    <div class="row-card"><div class="head"><b>${p.record_id}</b>
+  html += merged.length ? merged.map(p => {
+    const rid = escapeHtml(p.record_id || "");
+    return `
+    <div class="row-card"><div class="head"><b>${rid}</b>
         <span style="display:flex;align-items:center;gap:6px">
-          <span class="pill ok">${p.status.includes("驳回") ? "已驳回" : (p.status.includes("强化") || p.auto_reinforced ? "⚡ 已复现强化" : (p.auto_merged ? "🤖 AI 自动入库" : "已并入图谱"))}</span>
-          <button class="del-btn" onclick="delPending('${p.record_id}')">删除</button>
+          <span class="pill ok">${(p.status || "").includes("驳回") ? "已驳回" : ((p.status || "").includes("强化") || p.auto_reinforced ? "⚡ 已复现强化" : (p.auto_merged ? "🤖 AI 自动入库" : "已并入图谱"))}</span>
+          <button class="del-btn" data-id="${rid}" onclick="delPending(this.dataset.id)">删除</button>
         </span>
       </div>
-      <div class="kv">${p.device}｜${escapeHtml(p.fault)}<br>根因：${escapeHtml(p.root_cause)}</div></div>`).join("")
+      <div class="kv">${escapeHtml(p.device || "")}｜${escapeHtml(p.fault || "")}<br>根因：${escapeHtml(p.root_cause || "")}</div></div>`;
+  }).join("")
     : '<div class="empty">暂无已归档案例</div>';
   el.innerHTML = html;
   if (pending.some(p => (p.status || "").includes("正在抽取"))) setTimeout(refreshPanel, 5000);
@@ -1090,8 +1098,10 @@ function regenDraft(rid) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ record_id: rid, force: true }),
-  }).then(r => r.json()).then(() => refreshPanel())
-    .catch(() => alert("请求失败，请检查服务"));
+  }).then(r => r.json()).then(d => {
+    if (d && d.error) alert(d.error);
+    refreshPanel();
+  }).catch(() => alert("请求失败，请检查服务"));
 }
 
 function approveCase(rid) {

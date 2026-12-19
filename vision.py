@@ -82,10 +82,17 @@ def manual_result(reason: str, message: str) -> dict:
     }
 
 
-HANDBOOK_PATH = Path(__file__).parent / "rag" / "corpus" / "manual_alarm_codes.txt"
+CORPUS_DIR = Path(__file__).parent / "rag" / "corpus"
+HANDBOOK_PATH = CORPUS_DIR / "manual_alarm_codes.txt"
 FAULT_TREE_PATH = Path(__file__).parent / "kg" / "fault_tree.json"
 _CODE_SHAPE = re.compile(r"[0-9A-Z]{2,8}")
 _code_table: set[str] | None = None
+
+
+def invalidate_code_table() -> None:
+    """图谱或报警手册变更后清空码表缓存，下次核对自动重读最新报警码。"""
+    global _code_table
+    _code_table = None
 
 
 def _edit_distance_is_one(a: str, b: str) -> bool:
@@ -148,9 +155,16 @@ def alarm_code_table() -> set[str]:
         return _code_table
     codes: set[str] = set()
     try:
-        for line in HANDBOOK_PATH.read_text(encoding="utf-8").splitlines():
-            if line.strip().startswith("报警"):
-                codes.update(_CODE_SHAPE.findall(line.split("（")[0]))
+        handbook_files = [HANDBOOK_PATH]
+        for ext_file in sorted(CORPUS_DIR.glob("manual_alarm_codes*.txt")):
+            if ext_file != HANDBOOK_PATH:
+                handbook_files.append(ext_file)
+        for hb in handbook_files:
+            if not hb.exists():
+                continue
+            for line in hb.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith("报警"):
+                    codes.update(_CODE_SHAPE.findall(line.split("（")[0]))
         tree = json.loads(FAULT_TREE_PATH.read_text(encoding="utf-8"))
         for fault in tree["faults"].values():
             codes.update(c for c in fault.get("alarm_codes", []) if _CODE_SHAPE.fullmatch(c))

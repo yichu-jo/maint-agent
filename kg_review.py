@@ -11,7 +11,9 @@
     python kg_review.py demo                 # 演示模式：自动审核第一条演示案例
 """
 import json
+import os
 import re
+import secrets
 import sys
 import threading
 from datetime import datetime
@@ -33,6 +35,7 @@ STATUS_DRAFTING = "AI 正在抽取图谱草案，待人工审核后并入故障�
 STATUS_DRAFT_FAILED = "AI 草案生成失败，待人工审核后并入故障树图谱"
 
 _QUEUE_LOCK = threading.Lock()   # 队列文件读写互斥（后台草案线程 vs 管理员操作）
+_VERSIONS_LOCK = threading.RLock()  # 版本日志文件互斥锁（与后台管理页共用）
 DRAFT_STALE_SEC = 120            # 抽取中超过该时长视为线程已死（容器休眠/重启残留）
 AUTO_MERGE_CONF = "高"           # 置信度达到该档且无冲突的案例自动入库，中低置信转人工
 
@@ -284,17 +287,21 @@ def ensure_draft(record_id: str, force: bool = False, auto_reinforce: bool = Fal
 
 
 def _log_version(ver: str, record_id: str, auto: bool) -> None:
-    """审核并入后追加版本日志（与图谱管理页手工编辑共用同一份日志）。"""
+    """审核并入后原子追加版本日志（与图谱管理页手工编辑共用同一份日志与互斥锁）。"""
     try:
-        log = []
-        if VERSIONS_FILE.exists():
-            log = json.loads(VERSIONS_FILE.read_text(encoding="utf-8"))
-        log.insert(0, {
-            "version": ver,
-            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "action": f"知识回流并入 {record_id}（{'AI 高置信自动入库' if auto else '人工审核通过'}）",
-        })
-        VERSIONS_FILE.write_text(json.dumps(log[:50], ensure_ascii=False, indent=1), encoding="utf-8")
+        with _VERSIONS_LOCK:
+            log = []
+            if VERSIONS_FILE.exists():
+                log = json.loads(VERSIONS_FILE.read_text(encoding="utf-8"))
+            log.insert(0, {
+                "version": ver,
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "action": f"知识回流并入 {record_id}（{'AI 高置信自动入库' if auto else '人工审核通过'}）",
+            })
+            VERSIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = VERSIONS_FILE.with_name(f"{VERSIONS_FILE.name}.{secrets.token_hex(4)}.tmp")
+            tmp.write_text(json.dumps(log[:50], ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, VERSIONS_FILE)
     except Exception:  # noqa: BLE001 - 日志失败不影响并入主流程
         pass
 

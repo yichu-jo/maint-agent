@@ -74,18 +74,22 @@ def parse_and_alert(line: str, kg: FaultTree) -> str | None:
     causes = kg.ranked_causes(fault["id"])
     top = causes[0] if causes else None
     out = [
-        f"  [监控器] 报警命中图谱：{fault['name']}（{fault['device']}，严重度 {fault['severity']}）",
-        f"  [监控器] 建议第一步（由简到繁第 1 项）：{top['name']} —— {top['check_steps'][0]}",
+        f"  [监控器] 报警命中图谱：{fault['name']}（{fault.get('device', '')}，严重度 {fault.get('severity', '中')}）",
     ]
-    if top.get("parts"):
-        p = kg.get_part(top["parts"][0])
-        if p:
-            res_lines = dispatch("query_parts", {"keyword": p["name"]}).splitlines()
-            detail = res_lines[1].strip() if len(res_lines) > 1 else res_lines[0].strip()
-            out.append(f"  [监控器] 可能需要备件：{p['name']}（{p['model']}）-> {detail}")
+    if top:
+        first_step = (top.get("check_steps") or ["按现场安全规程排查"])[0]
+        out.append(f"  [监控器] 建议第一步（由简到繁第 1 项）：{top['name']} —— {first_step}")
+        if top.get("parts"):
+            p = kg.get_part(top["parts"][0])
+            if p:
+                res_lines = dispatch("query_parts", {"keyword": p["name"]}).splitlines()
+                detail = res_lines[1].strip() if len(res_lines) > 1 else res_lines[0].strip()
+                out.append(f"  [监控器] 可能需要备件：{p['name']}（{p['model']}）-> {detail}")
     out.append("  [监控器] " + dispatch("create_workorder", {
-        "device": fault["device"], "fault_desc": fault["phenomenon"],
-        "suspected_cause": top["name"], "priority": "高" if fault["severity"] == "高" else "中",
+        "device": fault.get("device") or "未指定设备",
+        "fault_desc": fault.get("phenomenon") or fault["name"],
+        "suspected_cause": top["name"] if top else "待排查确认",
+        "priority": "高" if fault.get("severity") == "高" else "中",
     }))
     return "\n".join(out)
 

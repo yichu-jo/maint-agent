@@ -358,9 +358,9 @@ function renderTasks(tasks) {
     const pill = t.overdue ? '<span class="pill zero">已逾期</span>'
       : (t.next_due <= addDays(today, 3) ? '<span class="pill mid">即将到期</span>' : '<span class="pill ok">正常</span>');
     return `<div class="task-card"><div class="head"><b>${esc(t.name)}</b><span style="display:flex;gap:6px;align-items:center">${pill}
-        <button class="del-btn" onclick="delTask('${t.id}')">删除</button></span></div>
-      <div class="kv">${esc(t.device)}｜周期 ${t.cycle_days} 天｜上次 ${esc(t.last_done)}｜下次 ${esc(t.next_due)}｜${esc(t.owner)}${t.note ? "<br>要点：" + esc(t.note) : ""}</div>
-      <div style="margin-top:8px"><button class="mini-btn" onclick="doneTask('${t.id}')">✓ 完成本次保养</button></div></div>`;
+        <button class="del-btn" data-id="${esc(t.id)}" onclick="delTask(this.dataset.id)">删除</button></span></div>
+      <div class="kv">${esc(t.device)}｜周期 ${Number(t.cycle_days) || 30} 天｜上次 ${esc(t.last_done)}｜下次 ${esc(t.next_due)}｜${esc(t.owner)}${t.note ? "<br>要点：" + esc(t.note) : ""}</div>
+      <div style="margin-top:8px"><button class="mini-btn" data-id="${esc(t.id)}" onclick="doneTask(this.dataset.id)">✓ 完成本次保养</button></div></div>`;
   }).join("");
 }
 
@@ -385,13 +385,13 @@ function renderChecklist(ck) {
   $("checklist").innerHTML = ck.items.map(it => {
     const checked = !!it.checked;
     return `<div class="check-item${checked ? " done" : ""}">
-      <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleCheck('${it.id}', this.checked)">
+      <input type="checkbox" ${checked ? "checked" : ""} data-id="${esc(it.id)}" onchange="toggleCheck(this.dataset.id, this.checked)">
       <div class="ci-body">
         <div class="ci-main"><b style="font-size:11px;color:${({ VMC850: "#5a7ba6", CK6140: "#a67b5a" })[it.device] || "var(--warn)"}">${esc(it.device)}</b> ${esc(it.item)}</div>
         <div class="tip">提示：${esc(it.tip)}</div>
         <div class="meta">
-          <button class="up-btn" onclick="uploadPhoto('${it.id}')">📷 ${checked && it.photo ? "换照片" : "传现场照片"}</button>
-          ${it.photo ? `<img src="/uploads/${esc(it.photo)}" alt="现场照片">` : ""}
+          <button class="up-btn" data-id="${esc(it.id)}" onclick="uploadPhoto(this.dataset.id)">📷 ${checked && it.photo ? "换照片" : "传现场照片"}</button>
+          ${it.photo ? `<img src="/uploads/${encodeURIComponent(it.photo)}" alt="现场照片">` : ""}
           ${checked ? `<span>✓ ${esc(it.time || "")}${it.note ? " · " + esc(it.note) : ""}</span>` : ""}
         </div>
       </div></div>`;
@@ -422,7 +422,7 @@ function renderHistory(records) {
   $("maint-history").innerHTML = records.length ? records.map(r => `
     <div class="hist-item"><div class="hi-main"><b>${esc(r.name)}</b>
       <div class="t">${esc(r.device)}｜${esc(r.date)}｜${esc(r.executor)}<br>${esc(r.result)}</div></div>
-      <button class="del-btn" onclick="delHistory('${r.id}')">删除</button></div>`).join("")
+      <button class="del-btn" data-id="${esc(r.id)}" onclick="delHistory(this.dataset.id)">删除</button></div>`).join("")
     : '<div class="empty">暂无保养记录</div>';
 }
 

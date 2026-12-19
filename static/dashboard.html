@@ -354,15 +354,15 @@ async function loadSensors() {
     const grid = $("sensor-grid");
     if (grid) {
       grid.innerHTML = Object.entries(d.readings).map(([dev, ms]) =>
-        `<div class="sensor-card"><b>${dev}</b>` + Object.entries(ms).map(([mk, s]) =>
-          `<div class="sensor-item${s.ok ? "" : " bad"}"><span>${s.label}</span><b>${s.v} ${s.unit}</b></div>`
+        `<div class="sensor-card"><b>${esc(dev)}</b>` + Object.entries(ms).map(([mk, s]) =>
+          `<div class="sensor-item${s.ok ? "" : " bad"}"><span>${esc(s.label)}</span><b>${esc(s.v)} ${esc(s.unit)}</b></div>`
         ).join("") + `</div>`).join("");
     }
     const evs = (d.events || []).slice(0, 5);
     const evBox = $("sensor-events");
     if (evBox) evBox.innerHTML = evs.length
       ? `<b class="page-sub">最近告警</b>` + evs.map(e =>
-          `<div class="sensor-ev">${e.status === "active" ? "🔴" : "⚪"} ${e.time.slice(11)} ${e.device} ${e.metric_label}${e.compare}（${e.value} ${e.unit}，正常 ${e.normal[0]}–${e.normal[1]}）${e.status === "active" ? "" : " · 已恢复"}</div>`
+          `<div class="sensor-ev">${e.status === "active" ? "🔴" : "⚪"} ${esc((e.time || "").slice(11))} ${esc(e.device)} ${esc(e.metric_label)}${esc(e.compare)}（${esc(e.value)} ${esc(e.unit)}，正常 ${esc(e.normal[0])}–${esc(e.normal[1])}）${e.status === "active" ? "" : " · 已恢复"}</div>`
         ).join("")
       : `<div class="page-sub" style="margin-top:8px">暂无告警 · 数据全部正常</div>`;
     const modeTag = $("plc-mode");
